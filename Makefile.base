@@ -24,11 +24,11 @@ OPT := -Og -ggdb
 endif
 
 ifeq ($(SANITIZE),1)
-OPT += -fsanitize=address
+OPT += -fsanitize=address,undefined
 endif
 
-CFLAGS = $(OPT) -Wall
-CXXFLAGS = $(OPT) -Wall -std=c++17
+CFLAGS = $(OPT) -Wall -Wextra
+CXXFLAGS = $(OPT) -Wall -Wextra -Wshadow -std=c++17
 CPPFLAGS ?= -MMD -MP
 
 SRCS_C   := $(wildcard src/*.c)
@@ -68,17 +68,22 @@ x64-windows:
 	$(DOCKERMAKE) NDEBUG=1 -j$(JOBS) strip CXX="zig c++ -target x86_64-windows-gnu" TARGET="x86_64-windows-gnu.exe" EXE="3it-x64-windows.exe" PLATFORM="x86_64-windows-gnu"
 
 aarch64-linux:
-	$(DOCKERMAKE) NDEBUG=1 -j$(JOBS) strip CXX="zig c++ -target aarch64-linux-musl" TARGET="x86_64-linux-musl" EXE="3it-aarch64-linux" PLATFORM="aarch64-linux-musl"
+	$(DOCKERMAKE) NDEBUG=1 -j$(JOBS) strip CXX="zig c++ -target aarch64-linux-musl" TARGET="aarch64-linux-musl" EXE="3it-aarch64-linux" PLATFORM="aarch64-linux-musl"
 
 aarch64-macos:
-	$(DOCKERMAKE) NDEBUG=1 -j$(JOBS) NOLTO=1 strip CXX="zig c++ -target aarch64-macos-none" TARGET="x86_64-linux-musl" EXE="3it-aarch64-macos" PLATFORM="aarch64-macos-none"
+	$(DOCKERMAKE) NDEBUG=1 -j$(JOBS) NOLTO=1 strip CXX="zig c++ -target aarch64-macos-none" TARGET="aarch64-macos-none" EXE="3it-aarch64-macos" PLATFORM="aarch64-macos-none"
 
-builder:
+build-builder:
 	buildtools/build-builder
+
+builder: build-builder
+
+test: $(OUTPUT)
+	python3 tests/run_tests.py $(OUTPUT)
 
 release: build-builder x64-linux x64-windows aarch64-linux aarch64-macos
 
 
-.PHONY: clean builddir release docker-release build-builder
+.PHONY: all strip clean builddir test builder build-builder release x64-linux x64-windows aarch64-linux aarch64-macos
 
 -include $(DEPS)
