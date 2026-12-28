@@ -755,21 +755,23 @@ convert::bitmap_to_uncoded_unpacked_lrform_16bpp(const Bitmap &bitmap_,
 bool
 convert::bitmap_to_uncoded_packed_linear_8bpp(const Bitmap &bitmap_,
                                               ByteVec      &pdat_,
-                                              const bool    allow_zero_transparency_)
+                                              const bool    allow_zero_transparency_,
+                                              const bool    optimize_slack_)
 {
   RGBA8888Converter pc(BPP_8);
 
-  return CelPacker::pack(bitmap_,pc,pdat_,allow_zero_transparency_);
+  return CelPacker::pack(bitmap_,pc,pdat_,allow_zero_transparency_,optimize_slack_);
 }
 
 bool
 convert::bitmap_to_uncoded_packed_linear_16bpp(const Bitmap &bitmap_,
                                                ByteVec      &pdat_,
-                                               const bool    allow_zero_transparency_)
+                                               const bool    allow_zero_transparency_,
+                                               const bool    optimize_slack_)
 {
   RGBA8888Converter pc(BPP_16);
 
-  return CelPacker::pack(bitmap_,pc,pdat_,allow_zero_transparency_);
+  return CelPacker::pack(bitmap_,pc,pdat_,allow_zero_transparency_,optimize_slack_);
 }
 
 static
@@ -903,36 +905,48 @@ bitmap_to_coded_packed_linear_Xbpp(const Bitmap &bitmap_,
                                    const int     bpp_,
                                    ByteVec      &pdat_,
                                    PLUT         &plut_,
-                                   const bool    allow_zero_transparency_)
+                                   const bool    allow_zero_transparency_,
+                                   const bool    optimize_slack_ = true)
 {
   ::load_or_build_plut(bitmap_,bpp_,plut_);
 
-  RGBA8888Converter regular_pc(bpp_,plut_);
-  CelPacker::pack(bitmap_,regular_pc,pdat_,false);
-
+  PLUT zero_plut;
+  bool can_try_zero = false;
   if(allow_zero_transparency_ && (bpp_ < BPP_16))
     {
-      PLUT zero_plut = plut_;
-      const bool can_try =
+      zero_plut = plut_;
+      can_try_zero =
         (bitmap_.has("external-palette") ?
          (!zero_plut.empty() && (zero_plut[0] == 0)) :
          ::reserve_zero_plut_entry(bpp_,zero_plut));
-
-      if(can_try)
-        {
-          ByteVec zero_pdat;
-          RGBA8888Converter zero_pc(bpp_,zero_plut);
-
-          if(CelPacker::pack_zero_transparency(bitmap_,zero_pc,zero_pdat) &&
-             (zero_pdat.size() < pdat_.size()))
-            {
-              plut_ = std::move(zero_plut);
-              pdat_ = std::move(zero_pdat);
-              return true;
-            }
-        }
     }
 
+  RGBA8888Converter regular_pc(bpp_,plut_);
+  if(!can_try_zero)
+    {
+      CelPacker::pack(bitmap_,regular_pc,pdat_,false,optimize_slack_);
+      return false;
+    }
+
+  ByteVec zero_pdat;
+  RGBA8888Converter zero_pc(bpp_,zero_plut);
+  CelPacker::pack(bitmap_,regular_pc,pdat_,false,false);
+  const bool use_zero =
+    (CelPacker::pack_zero_transparency(bitmap_,zero_pc,zero_pdat,false) &&
+     (zero_pdat.size() < pdat_.size()));
+
+  if(use_zero)
+    {
+      if(optimize_slack_)
+        CelPacker::pack_zero_transparency(bitmap_,zero_pc,pdat_,true);
+      else
+        pdat_ = std::move(zero_pdat);
+      plut_ = std::move(zero_plut);
+      return true;
+    }
+
+  if(optimize_slack_)
+    CelPacker::pack(bitmap_,regular_pc,pdat_,false,true);
   return false;
 }
 
@@ -940,54 +954,60 @@ bool
 convert::bitmap_to_coded_packed_linear_1bpp(const Bitmap &bitmap_,
                                             ByteVec      &pdat_,
                                             PLUT         &plut_,
-                                            const bool    allow_zero_transparency_)
+                                            const bool    allow_zero_transparency_,
+                                            const bool    optimize_slack_)
 {
-  return ::bitmap_to_coded_packed_linear_Xbpp(bitmap_,BPP_1,pdat_,plut_,allow_zero_transparency_);
+  return ::bitmap_to_coded_packed_linear_Xbpp(bitmap_,BPP_1,pdat_,plut_,allow_zero_transparency_,optimize_slack_);
 }
 
 bool
 convert::bitmap_to_coded_packed_linear_2bpp(const Bitmap &bitmap_,
                                             ByteVec      &pdat_,
                                             PLUT         &plut_,
-                                            const bool    allow_zero_transparency_)
+                                            const bool    allow_zero_transparency_,
+                                            const bool    optimize_slack_)
 {
-  return ::bitmap_to_coded_packed_linear_Xbpp(bitmap_,BPP_2,pdat_,plut_,allow_zero_transparency_);
+  return ::bitmap_to_coded_packed_linear_Xbpp(bitmap_,BPP_2,pdat_,plut_,allow_zero_transparency_,optimize_slack_);
 }
 
 bool
 convert::bitmap_to_coded_packed_linear_4bpp(const Bitmap &bitmap_,
                                             ByteVec      &pdat_,
                                             PLUT         &plut_,
-                                            const bool    allow_zero_transparency_)
+                                            const bool    allow_zero_transparency_,
+                                            const bool    optimize_slack_)
 {
-  return ::bitmap_to_coded_packed_linear_Xbpp(bitmap_,BPP_4,pdat_,plut_,allow_zero_transparency_);
+  return ::bitmap_to_coded_packed_linear_Xbpp(bitmap_,BPP_4,pdat_,plut_,allow_zero_transparency_,optimize_slack_);
 }
 
 bool
 convert::bitmap_to_coded_packed_linear_6bpp(const Bitmap &bitmap_,
                                             ByteVec      &pdat_,
                                             PLUT         &plut_,
-                                            const bool    allow_zero_transparency_)
+                                            const bool    allow_zero_transparency_,
+                                            const bool    optimize_slack_)
 {
-  return ::bitmap_to_coded_packed_linear_Xbpp(bitmap_,BPP_6,pdat_,plut_,allow_zero_transparency_);
+  return ::bitmap_to_coded_packed_linear_Xbpp(bitmap_,BPP_6,pdat_,plut_,allow_zero_transparency_,optimize_slack_);
 }
 
 bool
 convert::bitmap_to_coded_packed_linear_8bpp(const Bitmap &bitmap_,
                                             ByteVec      &pdat_,
                                             PLUT         &plut_,
-                                            const bool    allow_zero_transparency_)
+                                            const bool    allow_zero_transparency_,
+                                            const bool    optimize_slack_)
 {
-  return ::bitmap_to_coded_packed_linear_Xbpp(bitmap_,BPP_8,pdat_,plut_,allow_zero_transparency_);
+  return ::bitmap_to_coded_packed_linear_Xbpp(bitmap_,BPP_8,pdat_,plut_,allow_zero_transparency_,optimize_slack_);
 }
 
 bool
 convert::bitmap_to_coded_packed_linear_16bpp(const Bitmap &bitmap_,
                                              ByteVec      &pdat_,
                                              PLUT         &plut_,
-                                             const bool    allow_zero_transparency_)
+                                             const bool    allow_zero_transparency_,
+                                             const bool    optimize_slack_)
 {
-  return ::bitmap_to_coded_packed_linear_Xbpp(bitmap_,BPP_16,pdat_,plut_,allow_zero_transparency_);
+  return ::bitmap_to_coded_packed_linear_Xbpp(bitmap_,BPP_16,pdat_,plut_,allow_zero_transparency_,optimize_slack_);
 }
 
 void
@@ -1442,7 +1462,8 @@ convert::bitmap_to_cel(const Bitmap  &bitmap_,
                        const CelType &celtype_,
                        ByteVec       &pdat_,
                        PLUT          &plut_,
-                       const bool     allow_zero_transparency_)
+                       const bool     allow_zero_transparency_,
+                       const bool     optimize_slack_)
 {
   switch(celtype_.switchable)
     {
@@ -1455,9 +1476,9 @@ convert::bitmap_to_cel(const Bitmap  &bitmap_,
       return convert::bitmap_to_uncoded_unpacked_linear_16bpp(bitmap_,pdat_,allow_zero_transparency_);
 
     case (UNCODED|PACKED|LINEAR|BPP_8):
-      return convert::bitmap_to_uncoded_packed_linear_8bpp(bitmap_,pdat_,allow_zero_transparency_);
+      return convert::bitmap_to_uncoded_packed_linear_8bpp(bitmap_,pdat_,allow_zero_transparency_,optimize_slack_);
     case (UNCODED|PACKED|LINEAR|BPP_16):
-      return convert::bitmap_to_uncoded_packed_linear_16bpp(bitmap_,pdat_,allow_zero_transparency_);
+      return convert::bitmap_to_uncoded_packed_linear_16bpp(bitmap_,pdat_,allow_zero_transparency_,optimize_slack_);
 
     case (CODED|UNPACKED|LINEAR|BPP_1):
       return convert::bitmap_to_coded_unpacked_linear_1bpp(bitmap_,pdat_,plut_,allow_zero_transparency_);
@@ -1473,17 +1494,17 @@ convert::bitmap_to_cel(const Bitmap  &bitmap_,
       return convert::bitmap_to_coded_unpacked_linear_16bpp(bitmap_,pdat_,plut_,allow_zero_transparency_);
 
     case (CODED|PACKED|LINEAR|BPP_1):
-      return convert::bitmap_to_coded_packed_linear_1bpp(bitmap_,pdat_,plut_,allow_zero_transparency_);
+      return convert::bitmap_to_coded_packed_linear_1bpp(bitmap_,pdat_,plut_,allow_zero_transparency_,optimize_slack_);
     case (CODED|PACKED|LINEAR|BPP_2):
-      return convert::bitmap_to_coded_packed_linear_2bpp(bitmap_,pdat_,plut_,allow_zero_transparency_);
+      return convert::bitmap_to_coded_packed_linear_2bpp(bitmap_,pdat_,plut_,allow_zero_transparency_,optimize_slack_);
     case (CODED|PACKED|LINEAR|BPP_4):
-      return convert::bitmap_to_coded_packed_linear_4bpp(bitmap_,pdat_,plut_,allow_zero_transparency_);
+      return convert::bitmap_to_coded_packed_linear_4bpp(bitmap_,pdat_,plut_,allow_zero_transparency_,optimize_slack_);
     case (CODED|PACKED|LINEAR|BPP_6):
-      return convert::bitmap_to_coded_packed_linear_6bpp(bitmap_,pdat_,plut_,allow_zero_transparency_);
+      return convert::bitmap_to_coded_packed_linear_6bpp(bitmap_,pdat_,plut_,allow_zero_transparency_,optimize_slack_);
     case (CODED|PACKED|LINEAR|BPP_8):
-      return convert::bitmap_to_coded_packed_linear_8bpp(bitmap_,pdat_,plut_,allow_zero_transparency_);
+      return convert::bitmap_to_coded_packed_linear_8bpp(bitmap_,pdat_,plut_,allow_zero_transparency_,optimize_slack_);
     case (CODED|PACKED|LINEAR|BPP_16):
-      return convert::bitmap_to_coded_packed_linear_16bpp(bitmap_,pdat_,plut_,allow_zero_transparency_);
+      return convert::bitmap_to_coded_packed_linear_16bpp(bitmap_,pdat_,plut_,allow_zero_transparency_,optimize_slack_);
 
     default:
       throw fmt::exception("invalid combination of attributes: "

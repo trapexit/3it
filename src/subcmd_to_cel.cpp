@@ -313,7 +313,8 @@ namespace l
                                                                    tmp_celtype,
                                                                    tmp_pdat,
                                                                    tmp_plut,
-                                                                   allow_zero_transparency_);
+                                                                   allow_zero_transparency_,
+                                                                   false);
                   }
                 catch(...)
                   {
@@ -338,6 +339,14 @@ namespace l
               }
           }
       }
+
+    if(!best_pdat.empty() && best_celtype.packed)
+      best_zero_transparency = convert::bitmap_to_cel(best_bitmap,
+                                                      best_celtype,
+                                                      best_pdat,
+                                                      best_plut,
+                                                      allow_zero_transparency_,
+                                                      true);
 
     celtype_ = best_celtype;
     plut_    = best_plut;
@@ -401,7 +410,8 @@ namespace l
                                                                        tmp_celtype,
                                                                        tmp_pdat,
                                                                        tmp_plut,
-                                                                       allow_zero_transparency_);
+                                                                       allow_zero_transparency_,
+                                                                       false);
                       }
                     catch(...)
                       {
@@ -427,6 +437,14 @@ namespace l
               }
           }
       }
+
+    if(!best_pdat.empty() && best_celtype.packed)
+      best_zero_transparency = convert::bitmap_to_cel(best_bitmap,
+                                                      best_celtype,
+                                                      best_pdat,
+                                                      best_plut,
+                                                      allow_zero_transparency_,
+                                                      true);
 
     celtype_ = best_celtype;
     plut_    = best_plut;
