@@ -3,6 +3,7 @@
 #include "span.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 
 
