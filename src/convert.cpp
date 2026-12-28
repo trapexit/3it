@@ -313,6 +313,144 @@ overlay_hw_plut(const Chunk           &chunk_,
     hw_plut_[i] = loaded[i];
 }
 
+struct CCBIntAffine
+{
+  s64 x   = 0;
+  s64 y   = 0;
+  s64 hdx = 1;
+  s64 hdy = 0;
+  s64 vdx = 0;
+  s64 vdy = 1;
+  s64 min_x = 0;
+  s64 min_y = 0;
+  s64 max_x = 0;
+  s64 max_y = 0;
+
+  bool
+  is_identity() const
+  {
+    return ((x == 0) && (y == 0) &&
+            (hdx == 1) && (hdy == 0) &&
+            (vdx == 0) && (vdy == 1));
+  }
+};
+
+static
+bool
+extract_ccb_int_affine(const CelControlChunk &ccc_,
+                       const Bitmap          &raw_,
+                       CCBIntAffine          &out_)
+{
+  static constexpr s64 FP16 = (1LL << 16);
+  static constexpr s64 FP20 = (1LL << 20);
+  static constexpr s64 MAX_CANVAS_DIM = 4096;
+
+  if(((ccc_.ccb_Flags & CCB_LDPRS) && ((ccc_.ccb_ddx != 0) || (ccc_.ccb_ddy != 0))) ||
+     (raw_.w == 0) || (raw_.h == 0))
+    return false;
+
+  const s64 rx   = ((ccc_.ccb_Flags & CCB_YOXY)   ? static_cast<s64>(ccc_.ccb_X)   : 0);
+  const s64 ry   = ((ccc_.ccb_Flags & CCB_YOXY)   ? static_cast<s64>(ccc_.ccb_Y)   : 0);
+  const s64 rhdx = ((ccc_.ccb_Flags & CCB_LDSIZE) ? static_cast<s64>(ccc_.ccb_hdx) : FP20);
+  const s64 rhdy = ((ccc_.ccb_Flags & CCB_LDSIZE) ? static_cast<s64>(ccc_.ccb_hdy) : 0);
+  const s64 rvdx = ((ccc_.ccb_Flags & CCB_LDSIZE) ? static_cast<s64>(ccc_.ccb_vdx) : 0);
+  const s64 rvdy = ((ccc_.ccb_Flags & CCB_LDSIZE) ? static_cast<s64>(ccc_.ccb_vdy) : FP16);
+
+  if(((rx % FP16) != 0) || ((ry % FP16) != 0) ||
+     ((rhdx % FP20) != 0) || ((rhdy % FP20) != 0) ||
+     ((rvdx % FP16) != 0) || ((rvdy % FP16) != 0))
+    return false;
+
+  out_.x   = (rx / FP16);
+  out_.y   = (ry / FP16);
+  out_.hdx = (rhdx / FP20);
+  out_.hdy = (rhdy / FP20);
+  out_.vdx = (rvdx / FP16);
+  out_.vdy = (rvdy / FP16);
+
+  const bool axis_aligned =
+    (((out_.hdy == 0) && (out_.vdx == 0) && (out_.hdx != 0) && (out_.vdy != 0)) ||
+     ((out_.hdx == 0) && (out_.vdy == 0) && (out_.hdy != 0) && (out_.vdx != 0)));
+  if(!axis_aligned)
+    return false;
+
+  const s64 w = static_cast<s64>(raw_.w);
+  const s64 h = static_cast<s64>(raw_.h);
+  const s64 x0 = out_.x;
+  const s64 x1 = out_.x + (w * out_.hdx);
+  const s64 x2 = out_.x + (h * out_.vdx);
+  const s64 x3 = out_.x + (w * out_.hdx) + (h * out_.vdx);
+  const s64 y0 = out_.y;
+  const s64 y1 = out_.y + (w * out_.hdy);
+  const s64 y2 = out_.y + (h * out_.vdy);
+  const s64 y3 = out_.y + (w * out_.hdy) + (h * out_.vdy);
+
+  out_.min_x = std::min({x0,x1,x2,x3});
+  out_.max_x = std::max({x0,x1,x2,x3});
+  out_.min_y = std::min({y0,y1,y2,y3});
+  out_.max_y = std::max({y0,y1,y2,y3});
+
+  if((out_.min_x < 0) || (out_.min_y < 0) ||
+     (out_.max_x <= 0) || (out_.max_y <= 0) ||
+     (out_.max_x > MAX_CANVAS_DIM) || (out_.max_y > MAX_CANVAS_DIM))
+    return false;
+
+  return true;
+}
+
+static
+void
+blit_ccb_int_affine(const Bitmap       &raw_,
+                    const CCBIntAffine &xf_,
+                    Bitmap             &canvas_)
+{
+  for(size_t v = 0; v < raw_.h; ++v)
+    {
+      for(size_t u = 0; u < raw_.w; ++u)
+        {
+          const RGBA8888 src = *raw_.xy(u,v);
+          if(src.a == 0)
+            continue;
+
+          const s64 xa = xf_.x + (static_cast<s64>(u) * xf_.hdx) + (static_cast<s64>(v) * xf_.vdx);
+          const s64 xb = xa + xf_.hdx + xf_.vdx;
+          const s64 ya = xf_.y + (static_cast<s64>(u) * xf_.hdy) + (static_cast<s64>(v) * xf_.vdy);
+          const s64 yb = ya + xf_.hdy + xf_.vdy;
+
+          const size_t px0 = static_cast<size_t>(std::min(xa,xb));
+          const size_t px1 = static_cast<size_t>(std::max(xa,xb));
+          const size_t py0 = static_cast<size_t>(std::min(ya,yb));
+          const size_t py1 = static_cast<size_t>(std::max(ya,yb));
+
+          for(size_t py = py0; py < py1; ++py)
+            for(size_t px = px0; px < px1; ++px)
+              *canvas_.xy(px,py) = src;
+        }
+    }
+}
+
+static
+void
+decode_single_ccb_bitmap(CelControlChunk &ccc_,
+                         cPDAT            pdat_,
+                         const PLUT      &plut_,
+                         Bitmap          &out_)
+{
+  Bitmap raw;
+  ::to_bitmap(ccc_,pdat_,plut_,raw);
+
+  CCBIntAffine xf;
+  if(!::extract_ccb_int_affine(ccc_,raw,xf) || xf.is_identity())
+    {
+      out_ = std::move(raw);
+      return;
+    }
+
+  Bitmap canvas(static_cast<uint64_t>(xf.max_x),static_cast<uint64_t>(xf.max_y));
+  ::blit_ccb_int_affine(raw,xf,canvas);
+  out_ = std::move(canvas);
+}
+
 void
 convert::cel_to_bitmap(cspan<u8>       data_,
                        std::vector<Bitmap> &bitmaps_)
@@ -334,7 +472,7 @@ convert::cel_to_bitmap(cspan<u8>       data_,
             if(ccc && pdat)
               {
                 bitmaps_.emplace_back();
-                ::to_bitmap(ccc,pdat,plut,bitmaps_.back());
+                ::decode_single_ccb_bitmap(ccc,pdat,plut,bitmaps_.back());
               }
 
             ccc  = chunk;
@@ -348,7 +486,7 @@ convert::cel_to_bitmap(cspan<u8>       data_,
             if(ccc && pdat)
               {
                 bitmaps_.emplace_back();
-                ::to_bitmap(ccc,pdat,plut,bitmaps_.back());
+                ::decode_single_ccb_bitmap(ccc,pdat,plut,bitmaps_.back());
               }
 
             offset = (ccc.ccbpre() ? 0 : (ccc.packed() ? 4 : 8));
@@ -384,7 +522,7 @@ convert::cel_to_bitmap(cspan<u8>       data_,
   if(ccc && pdat)
     {
       bitmaps_.emplace_back();
-      ::to_bitmap(ccc,pdat,plut,bitmaps_.back());
+      ::decode_single_ccb_bitmap(ccc,pdat,plut,bitmaps_.back());
     }
 }
 

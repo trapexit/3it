@@ -107,6 +107,14 @@ namespace l
                        "    - bgnd: {}\n"
                        "    - noblk: {}\n"
                        "    - pluta: {}\n"
+                       "  - x: 0x{:08X} ({:.2f})\n"
+                       "  - y: 0x{:08X} ({:.2f})\n"
+                       "  - hdx: 0x{:08X} ({:.2f})\n"
+                       "  - hdy: 0x{:08X} ({:.2f})\n"
+                       "  - vdx: 0x{:08X} ({:.2f})\n"
+                       "  - vdy: 0x{:08X} ({:.2f})\n"
+                       "  - ddx: 0x{:08X} ({:.2f})\n"
+                       "  - ddy: 0x{:08X} ({:.2f})\n"
                        "  - width: {}\n"
                        "  - height: {}\n"
                        "  - ppmpc: 0x{:08X}\n"
@@ -170,6 +178,22 @@ namespace l
                        !!(ccc.ccb_Flags & CCB_BGND),
                        !!(ccc.ccb_Flags & CCB_NOBLK),
                        ((ccc.ccb_Flags & CCB_PLUTA_MASK) >> CCB_PLUTA_SHIFT),
+                       static_cast<uint32_t>(ccc.ccb_X),
+                       static_cast<double>(ccc.ccb_X) / 65536.0,
+                       static_cast<uint32_t>(ccc.ccb_Y),
+                       static_cast<double>(ccc.ccb_Y) / 65536.0,
+                       static_cast<uint32_t>(ccc.ccb_hdx),
+                       static_cast<double>(ccc.ccb_hdx) / 1048576.0,
+                       static_cast<uint32_t>(ccc.ccb_hdy),
+                       static_cast<double>(ccc.ccb_hdy) / 1048576.0,
+                       static_cast<uint32_t>(ccc.ccb_vdx),
+                       static_cast<double>(ccc.ccb_vdx) / 65536.0,
+                       static_cast<uint32_t>(ccc.ccb_vdy),
+                       static_cast<double>(ccc.ccb_vdy) / 65536.0,
+                       static_cast<uint32_t>(ccc.ccb_ddx),
+                       static_cast<double>(ccc.ccb_ddx) / 1048576.0,
+                       static_cast<uint32_t>(ccc.ccb_ddy),
+                       static_cast<double>(ccc.ccb_ddy) / 1048576.0,
                        ccc.ccb_Width,
                        ccc.ccb_Height,
                        ccc.ccb_PPMPC,
