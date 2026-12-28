@@ -60,6 +60,156 @@ All subcommands have their own help and arguments. Use `--help` or
 
 ## File Types
 
+### CEL
+
+`to-cel` converts images into 3DO CEL files (coded/uncoded, packed/unpacked,
+linear/LRFORM, 1/2/4/6/8/16bpp). All boolean flags in `to-cel` accept `true`
+or `false` (for example `--packed true`).
+
+#### Default Packing & Hardware-Safe Optimizations
+
+These behaviors are enabled automatically because they are lossless and
+compatible with standard 3DO `LoadCel()` / `DrawCels()` rendering (verified on
+physical Sanyo TRY hardware):
+
+* **Optimal per-row DP packing**: Packed rows are encoded using dynamic
+  programming to choose the globally minimum-bit combination of
+  `PACK_LITERAL`, `PACK_PACKED`, `PACK_TRANSPARENT`, and trailing `PACK_EOL`.
+* **Safe EOL-spill elimination**: On non-last rows where the 2-bit `PACK_EOL`
+  terminator alone spills into a new 32-bit word, the spill word is omitted
+  when the next row's offset header starts with `00` (0 bits remaining) or `0`
+  (1 bit remaining). The final row always retains an explicit `PACK_EOL`.
+* **Zero-cost slack optimization**: Unused 32-bit padding bits at the end of a
+  row (including the final row) are spent to replace `BGND=0` literal-zero
+  transparent pixels with `PACK_TRANSPARENT` / `PACK_EOL` and reduce total
+  packet count without increasing row byte size. During `--find-smallest`
+  search this pass is deferred until the winning candidate is chosen.
+* **Hardware-safe PLUT sizing**: 1bpp and 2bpp coded PLUTs are padded to 8
+  entries (16 bytes) to match MADAM's 4-word `LDPLUT` DMA fetch.
+* **Hardware-accurate uncoded 8bpp (`PRE0_REP8`)**: Uncoded 8bpp CELs set
+  `PRE0_REP8=1` with `PRE1_TLLSB_PDC0` (`b5 = (b2 << 3) | (b2 << 1) | (b2 & 1)`).
+  In `--find-smallest`, uncoded 8bpp is only chosen when the source colors are
+  losslessly representable in RGB332+REP8 (unless `--allow-lossy true` is set).
+* **Lossless 8bpp coded AMV**: Images with 33–256 RGB0555 colors that can be
+  covered by `<= 32` PLUT base colors scaled by `m/8` (`m = 1..8`) can be
+  encoded as 8bpp coded CELs with `ccb_PPMPC = 0x3F003F00` (`MS=PIN, DF=8`).
+* **Superclipping enabled by default**: `CCB_ACSC | CCB_ALSC` are set by
+  default so off-screen / partially clipped CELs skip invisible spans in
+  hardware.
+* **Zero-transparency (`BGND=0`)**: When a sprite has transparent pixels and no
+  opaque `0` pixel value, `to-cel` evaluates `BGND=0` (and unpacked `BGND=0` in
+  `--find-smallest`) whenever it improves size (or MADAM speed in `--optimize
+  speed`).
+
+#### Search & Optimization Target Options
+
+* `--find-smallest {regular,rotation}`: Evaluates valid BPP / coded / packed
+  combinations (and `{0, 90, 180, 270}` degree rotations in `rotation` mode),
+  accounting for both `PDAT` and `PLUT` sizes.
+* `--optimize {size,speed}` (default `size`):
+  * `size` minimizes total CEL file size.
+  * `speed` minimizes a hardware-calibrated MADAM render-cost estimate
+    (DRAM word fetches, packet transitions, `BGND=0` vs `PACK_TRANSPARENT`
+    skipping, and bounding-box area). On contiguous transparent runs it favors
+    `PACK_TRANSPARENT` (`BGND=1`); on 1-pixel checkerboard transparency it
+    favors `BGND=0` / unpacked (avoiding fragmented packet overhead); when
+    combined with `--split-sparse true` it splits hollow frames even when
+    multi-CCB headers add bytes, because skipping hollow interiors yields up
+    to ~2.8× faster hardware draws.
+* `--allow-lossy true` (default `false`): Allows `--find-smallest` to select
+  lossy RGB332 uncoded 8bpp even when the input colors are not exact RGB332.
+
+#### Atypical / Opt-In Optimization Flags
+
+The flags below can produce significantly smaller or faster CELs, but emit
+non-default CCB transforms, custom `ccb_PPMPC` / PLUT-bit-15 color math, or
+linked multi-CCB `.cel` files. Only enable them when your 3DO rendering path
+respects the corresponding CCB fields (`LoadCel()` + `DrawCels()` handles all
+of them out of the box, and `3it` itself reconstructs integer CCB transforms,
+shared/packed PLUT banks, dual-PMODE PIXC math, and linked multi-CCB chains
+when decoding CELs back to images):
+
+* `--auto-transform true` (default `false`): Writes the CCB origin and affine
+  matrix (`ccb_X`, `ccb_Y`, `ccb_hdx`, `ccb_hdy`, `ccb_vdx`, `ccb_vdy`) so
+  rotated (or flipped) CELs draw upright without caller-side rotation math.
+  *Caveat*: Callers that overwrite `ccb_hdx`/`ccb_vdy` directly (e.g. `MapCel`)
+  will clobber the counter-rotation.
+* `--allow-vflip true` (default `false`): Requires `--find-smallest rotation
+  --auto-transform true`. Also searches vertically reflected orientations
+  (`ccb_vdy = -1`, etc.), which can recover extra 4-byte EOL-spill trims when
+  an EOL-spill row sits at the bottom of the image.
+* `--trim true` (default `false`): Crops fully transparent outer margins and
+  stores the crop offset in `ccb_X` / `ccb_Y`.
+  *Caveat*: Callers positioning the CEL should add to `ccb_X`/`ccb_Y` rather
+  than overwriting them.
+* `--collapse-scale true` (default `false`): Detects whole-image uniform
+  integer block scaling (`kx × ky`), stores the downsampled bitmap, and sets
+  `ccb_hdx = kx`, `ccb_vdy = ky`.
+* `--collapse-runs true` (default `false`): Generalizes scaling to non-uniform
+  repeated row/column spans (such as 3-slice pillars/dialogs or 9-slice UI
+  panels), emitting linked CCBs where repeated spans are stored as 1-row or
+  1-column CELs scaled via `ccb_vdy`/`ccb_hdx` (sharing PLUTs when identical).
+  Emitted only when strictly better than a single CCB.
+  *Caveat*: Emits a linked multi-CCB `.cel`; callers must draw the entire CCB
+  chain (`DrawCels(head)`) and offset every CCB in the chain when moving it.
+* `--split-sparse true` (default `false`): Recursively splits sparse or hollow
+  images (empty row/column gaps, hollow HUD frames, L-shapes, disconnected
+  islands) into linked 2D multi-CCB pieces, sharing PLUTs when identical.
+  Emitted only when strictly smaller (in `size` mode) or faster (in `speed`
+  mode) than a single CCB.
+  *Caveat*: Emits a linked multi-CCB `.cel`.
+* `--split-bands true` (default `false`): Splits mixed-complexity or high-color
+  images horizontally into linked multi-CCB bands (at natural palette-tier
+  boundaries or uniform 2/4/8-band slices) so each band can select its own
+  optimal BPP and 32-color PLUT (for example, keeping 2bpp text bands and 4bpp
+  / 6bpp artwork bands instead of forcing the entire image to 16bpp).
+  *Caveat*: Emits a linked multi-CCB `.cel`.
+* `--pack-pluts true` (default `false`): When emitting linked multi-CCB files
+  (`--split-sparse`, `--collapse-runs`, `--split-bands`), packs distinct
+  1bpp/2bpp/4bpp palettes into the unused slots of a preceding CCB's
+  hardware-loaded PLUT using `CCB_PLUTA` and `CCB_LDPLUT=0`. Respects MADAM's
+  exact `LDPLUT` DMA fetch width (8 entries for 1/2bpp, 16 for 4bpp, 32 for
+  6/8bpp).
+  *Caveat*: Relies on hardware PLUT RAM persistence across linked CCBs; do not
+  reorder or draw individual sub-CCBs out of sequence.
+* `--dual-pmode true` (default `false`): Enables dual-PMODE PIXC palette
+  expansion (both encoded and decoded by `3it` and verified on Sanyo TRY):
+  * **6bpp coded (33–64 lossless colors)**: Uses bit 5 of each 6bpp pixel to
+    select `P0` (lower 16 bits of `ccb_PPMPC` = `0x1F00`, 1×) vs `P1` (upper 16
+    bits = best `m/8`, `m/16`, or `(1 + m/8)` boost via `2S=PDC`).
+  * **8bpp coded AMV dual-DF (33–256 lossless colors)**: When single-PMODE
+    `m/8` cannot cover the palette in 32 bases, uses PLUT entry bit 15 to
+    select `P0` (lower 16 bits `0x3F00`, `m/8`) vs `P1` (upper 16 bits
+    `0x3C00`, `m/16`), setting `CCB_NOBLK` when opaque black (`0x0000`) is
+    present.
+  * *Caveat*: Embeds color reconstruction in `ccb_PPMPC` (and PLUT bit 15 for
+    8bpp), so callers cannot overwrite `ccb_PPMPC` at runtime (e.g. for
+    translucency/fades) without altering colors.
+
+#### Hardware Notes on Manual CCB Flags
+
+* `--ccb-maria set` disables MADAM's pixel-replication fill on scaled CELs
+  (leaving gaps on >1× scaling) and showed no measurable speedup on 1:1 sprites
+  on Sanyo TRY hardware; `3it` leaves it unset by default.
+* On real 3DO hardware, uncoded 16bpp `0x8000` (PMODE=1, RGB=0,0,0) is still
+  treated as transparent when `CCB_BGND=0`, so opaque black requires `BGND=1`.
+
+#### CEL Examples
+
+```
+# Best single-CCB lossless size (standard callers)
+3it to-cel --find-smallest regular sprite.png -o sprite.cel
+
+# Best single-CCB size with auto-rotation, margin trim, and uniform scale collapse
+3it to-cel --find-smallest rotation --auto-transform true --trim true --collapse-scale true sprite.png -o sprite.cel
+
+# Maximize compression for UI panels / hollow HUDs / mixed-BPP screens (linked multi-CCB)
+3it to-cel --find-smallest rotation --auto-transform true --collapse-runs true --split-sparse true --split-bands true --pack-pluts true --dual-pmode true screen.png -o screen.cel
+
+# Optimize for MADAM rendering speed (e.g., hollow HUD overlay)
+3it to-cel --find-smallest regular --optimize speed --split-sparse true hud.png -o hud.cel
+```
+
 ### IMAG
 
 `to-imag` supports seven encodings selected with `--mode`:
