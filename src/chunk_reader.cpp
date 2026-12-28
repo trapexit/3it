@@ -40,5 +40,22 @@ ChunkReader::chunkify(cspan<uint8_t>  data_,
       chunks_.emplace_back(tmp);
 
       iter += tmp.size();
+
+      const size_t off = static_cast<size_t>(iter - data_.cbegin());
+      const size_t pad = ((4 - (off & 3)) & 3);
+      if((pad > 0) && (static_cast<size_t>(end - iter) >= pad))
+        {
+          bool all_zero = true;
+          for(size_t i = 0; i < pad; ++i)
+            {
+              if(iter[i] != 0)
+                {
+                  all_zero = false;
+                  break;
+                }
+            }
+          if(all_zero)
+            iter += pad;
+        }
     }
 }
