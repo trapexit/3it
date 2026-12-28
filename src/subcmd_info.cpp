@@ -401,19 +401,27 @@ namespace l
         char obj_id[5] = {};
         br.read(obj_id,4);
         const uint32_t off = br.u32be();
-        fmt::print("   - id: '{}'; offset: {}",obj_id,off);
-        if((off <= data_.size()) && ((data_.size() - off) >= 8))
+        if((off > data_.size()) || ((data_.size() - off) < 16))
+          throw fmt::exception("NFS SHPM object offset {} exceeds file size {}",
+                               off,data_.size());
+
+        ByteReader obr;
+        obr.reset(data_);
+        obr.seek(off);
+        const uint8_t otype = obr.u8();
+        const int32_t plut_off = obr.i24be();
+        const uint16_t ow = obr.u16be();
+        const uint16_t oh = obr.u16be();
+        if(!(otype & 0x10))
           {
-            ByteReader obr;
-            obr.reset(data_);
-            obr.seek(off);
-            const uint8_t otype = obr.u8();
-            obr.skip(3);
-            const uint16_t ow = obr.u16be();
-            const uint16_t oh = obr.u16be();
-            fmt::print("; type: 0x{:02X}; w: {}; h: {}",otype,ow,oh);
+            const int64_t plut_pos = (static_cast<int64_t>(off) + 16 + plut_off);
+            if((plut_pos < 0) ||
+               (static_cast<size_t>(plut_pos) > data_.size()) ||
+               ((data_.size() - static_cast<size_t>(plut_pos)) < 64))
+              throw fmt::exception("NFS SHPM PLUT offset {} out of bounds",plut_pos);
           }
-        fmt::print("\n");
+        fmt::print("   - id: '{}'; offset: {}; type: 0x{:02X}; w: {}; h: {}\n",
+                   obj_id,off,otype,ow,oh);
       }
   }
 
@@ -451,11 +459,12 @@ namespace l
         while((next_idx < count) && (offsets[next_idx] == 0))
           next_idx++;
         const size_t end = ((next_idx < count) ? static_cast<size_t>(offsets[next_idx]) : data_.size());
-        if((start <= data_.size()) && (end <= data_.size()) && (end >= start))
-          {
-            fmt::print(" - entry {} [{}, {}):\n",i,start,end);
-            l::print_data_info(data_(start,end));
-          }
+        if((start > data_.size()) || (end > data_.size()) || (end < start))
+          throw fmt::exception("NFS wwww entry {} range [{}, {}) out of bounds",
+                               i,start,end);
+
+        fmt::print(" - entry {} [{}, {}):\n",i,start,end);
+        l::print_data_info(data_(start,end));
       }
   }
 

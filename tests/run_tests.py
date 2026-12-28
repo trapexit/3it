@@ -393,19 +393,26 @@ def test_imag_modes(tmp):
 
 
 def test_nfs_shpm_and_wwww(tmp):
-    # 1-char filename + --transparent
+    # 1-char filename + multi-file distinct object IDs + --transparent
     a_png = os.path.join(tmp, "a.png")
+    b_png = os.path.join(tmp, "longname.png")
     a_shpm = os.path.join(tmp, "a.3sh")
     a_rt = os.path.join(tmp, "a_rt.png")
     write_png(a_png, 4, 4, [(255, 0, 255, 255), (u5_to_u8(31), 0, 0, 255)] * 8)
-    run(["to-nfs-shpm", "--packed", "true", "--transparent", "magenta", a_png, "-o", a_shpm])
+    write_png(b_png, 4, 4, [(0, u5_to_u8(31), 0, 255), (0, 0, u5_to_u8(31), 255)] * 8)
+    run(["to-nfs-shpm", "--packed", "true", "--transparent", "magenta", a_png, b_png, "-o", a_shpm])
     with open(a_shpm, "rb") as f:
         shpm_bytes = f.read()
-    assert shpm_bytes[16:20] == b"a   ", shpm_bytes[16:20]
+    assert shpm_bytes[16:20] == b"a   " and shpm_bytes[24:28] == b"long", (shpm_bytes[16:20], shpm_bytes[24:28])
     run(["info", a_shpm])
-    run(["to-png", a_shpm, "-o", a_rt])
-    _, _, rpx = read_png_rgba(a_rt)
+    run(["to-png", a_shpm, "-o", os.path.join(tmp, "sh_out{_index}.png")])
+    _, _, rpx = read_png_rgba(os.path.join(tmp, "sh_out_0.png"))
     assert rpx[0][3] == 0 and rpx[1] == (u5_to_u8(31), 0, 0, 255)
+    # Also exercise to-bmp and to-jpg under sanitizers
+    run(["to-bmp", a_png, "-o", os.path.join(tmp, "a.bmp")])
+    run(["to-jpg", a_png, "-o", os.path.join(tmp, "a.jpg")])
+    run(["info", os.path.join(tmp, "a.bmp")])
+    run(["info", os.path.join(tmp, "a.jpg")])
 
     # Coded 6bpp unpacked SHPM decode
     coded_shpm = bytearray()
@@ -444,17 +451,29 @@ def test_malformed_and_exit_codes(tmp):
         f.write(b"CCB " + struct.pack(">I", 4096) + b"\x00" * 8)
     run(["list-chunks", trunc], expect_rc=1)
     run(["info", trunc], expect_rc=1)
+    run(["dpi", trunc], expect_rc=1)
     run(["to-png", trunc, "-o", os.path.join(tmp, "t.png")], expect_rc=1)
 
     zero_c = os.path.join(tmp, "zero.cel")
     with open(zero_c, "wb") as f:
         f.write(b"CCB " + struct.pack(">I", 0) + b"\x00" * 8)
     run(["list-chunks", zero_c], expect_rc=1)
+    run(["dpi", zero_c], expect_rc=1)
 
     bad_plut = os.path.join(tmp, "bad_plut.cel")
     with open(bad_plut, "wb") as f:
         f.write(b"PLUT" + struct.pack(">II", 16, 999999) + b"\x00" * 4)
     run(["info", bad_plut], expect_rc=1)
+
+    bad_shpm = os.path.join(tmp, "bad_shpm.3sh")
+    with open(bad_shpm, "wb") as f:
+        f.write(b"SHPM" + struct.pack(">II", 24, 1) + b"SPoT" + b"test" + struct.pack(">I", 99999))
+    run(["info", bad_shpm], expect_rc=1)
+
+    bad_wwww = os.path.join(tmp, "bad_wwww.Fam")
+    with open(bad_wwww, "wb") as f:
+        f.write(b"wwww" + struct.pack(">II", 1, 999999))
+    run(["info", bad_wwww], expect_rc=1)
 
     # Too many colors for 1bpp coded -> must return exit code 1
     p_many = os.path.join(tmp, "many.png")

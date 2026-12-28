@@ -159,6 +159,7 @@ namespace l
 
     ChunkReader::chunkify(data,chunks);
 
+    bool dumped = false;
     for(u32 i = 0; i < chunks.size(); i++)
       {
         const auto &chunk = chunks[i];
@@ -175,6 +176,8 @@ namespace l
 
         if(!ccc)
           throw std::runtime_error("PDAT chunk precedes CCB chunk");
+
+        dumped = true;
 
         const u32 pre_bytes = (ccc.ccbpre() ? 0u : 4u);
         if(chunk.data_size() < pre_bytes)
@@ -223,6 +226,9 @@ namespace l
             offset = next_offset;
           }
       }
+
+    if(!dumped)
+      throw fmt::exception("no packed CEL pixel data found: {}",filepath_);
   }
 }
 
