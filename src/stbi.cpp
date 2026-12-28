@@ -201,3 +201,12 @@ stbi_identify(cPDAT data_)
 
   return STBI_FILE_TYPE_UNKNOWN;
 }
+
+bool
+stbi_info(cPDAT  data_,
+          int   &w_,
+          int   &h_,
+          int   &comp_)
+{
+  return (stbi_info_from_memory(data_.data(),data_.size(),&w_,&h_,&comp_) != 0);
+}

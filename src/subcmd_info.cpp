@@ -16,6 +16,7 @@
   OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 */
 
+#include "byte_reader.hpp"
 #include "byteswap.hpp"
 #include "bytevec.hpp"
 #include "ccb_flags.hpp"
@@ -28,6 +29,7 @@
 #include "options.hpp"
 #include "plut.hpp"
 #include "read_file.hpp"
+#include "stbi.hpp"
 #include "video_image.hpp"
 
 #include <filesystem>
@@ -42,9 +44,23 @@ namespace l
   void
   print_3do_banner_info(cspan<uint8_t> data_)
   {
-    VideoImage *vi;
+    VideoImage vi;
+    ByteReader br;
 
-    vi = (VideoImage*)data_.data();
+    if(data_.size() < sizeof(VideoImage))
+      throw fmt::exception("banner file is truncated: {} bytes",data_.size());
+
+    br.reset(data_)
+      .readbe(vi.vi_Version)
+      .read(vi.vi_Pattern,sizeof(vi.vi_Pattern))
+      .readbe(vi.vi_Size)
+      .readbe(vi.vi_Height)
+      .readbe(vi.vi_Width)
+      .readbe(vi.vi_Depth)
+      .readbe(vi.vi_Type)
+      .readbe(vi.vi_Reserved1)
+      .readbe(vi.vi_Reserved2)
+      .readbe(vi.vi_Reserved3);
 
     fmt::print("  - version: {}\n"
                "  - pattern: {:.7}\n"
@@ -54,13 +70,13 @@ namespace l
                "  - depth: {}\n"
                "  - type: {}\n"
                ,
-               vi->vi_Version,
-               vi->vi_Pattern,
-               byteswap_if_little_endian(vi->vi_Size),
-               byteswap_if_little_endian(vi->vi_Width),
-               byteswap_if_little_endian(vi->vi_Height),
-               byteswap_if_little_endian(vi->vi_Depth),
-               byteswap_if_little_endian(vi->vi_Type));
+               vi.vi_Version,
+               vi.vi_Pattern,
+               vi.vi_Size,
+               vi.vi_Height,
+               vi.vi_Width,
+               vi.vi_Depth,
+               vi.vi_Type);
   }
 
   static
@@ -68,16 +84,40 @@ namespace l
   print_3do_cel_info(cspan<uint8_t> data_)
 
   {
+    bool found = false;
     CelControlChunk ccc;
     ChunkVec chunks;
 
     ChunkReader::chunkify(data_,chunks);
-    for(const auto &chunk : chunks)
+    for(size_t idx = 0; idx < chunks.size(); idx++)
       {
+        const auto &chunk = chunks[idx];
         switch(chunk.id())
           {
           case CHUNK_CCB:
             ccc = chunk;
+            found = true;
+            if(!ccc.ccbpre())
+              {
+                for(size_t next = (idx + 1); next < chunks.size(); next++)
+                  {
+                    if(chunks[next].id() == CHUNK_CCB)
+                      break;
+                    if(chunks[next].id() == CHUNK_PDAT)
+                      {
+                        const uint32_t need = (ccc.packed() ? 4u : 8u);
+                        if(chunks[next].data_size() >= need)
+                          {
+                            ByteReader br;
+                            br.reset(chunks[next].data(),need);
+                            ccc.ccb_PRE0 = br.u32be();
+                            if(ccc.unpacked())
+                              ccc.ccb_PRE1 = br.u32be();
+                          }
+                        break;
+                      }
+                  }
+              }
             fmt::print(" - id: {}\n"
                        "  - flags: 0x{:08X}\n"
                        "    - skip: {}\n"
@@ -247,109 +287,246 @@ namespace l
             PLUT plut;
 
             plut = chunk;
+            found = true;
 
             fmt::print(" - id: {}\n"
                        "  - plut:\n",
                        chunk.idstr());
             for(std::size_t i = 0; i < plut.size(); i++)
               {
-                const uint8_t *c = (const uint8_t*)&plut[i];
-                fmt::print("   - {:02x}: {:02x}{:02x}\n"
-                           ,
+                fmt::print("   - {:02x}: {:04x}\n",
                            i,
-                           c[0],
-                           c[1]);
+                           plut[i]);
               }
             break;
           }
       }
+
+    if(!found)
+      throw fmt::exception("unable to find valid CEL chunks");
   }
 
+  static
   void
   print_3do_image_info(cspan<uint8_t> data_)
   {
-    ImageControlChunk icc;
+    bool found = false;
     ChunkVec chunks;
 
     ChunkReader::chunkify(data_,chunks);
     for(const auto &chunk : chunks)
       {
-        switch(chunk.id())
-          {
-          case CHUNK_IMAG:
-            icc = chunk;
-            break;
-          }
+        if(chunk.id() != CHUNK_IMAG)
+          continue;
+
+        ImageControlChunk icc;
+        icc = chunk;
+        found = true;
+
+        fmt::print("  - id: {}\n"
+                   "  - w: {}\n"
+                   "  - h: {}\n"
+                   "  - bytesperrow: {}\n"
+                   "  - bitsperpixel: {}\n"
+                   "  - numcomponents: {}\n"
+                   "  - numplanes: {} ({})\n"
+                   "  - colorspace: {} ({})\n"
+                   "  - comptype: {} ({})\n"
+                   "  - hvformat: {} ({})\n"
+                   "  - pixelorder: {} ({})\n"
+                   "  - version: {}\n"
+                   ,
+                   icc.id.str(),
+                   icc.w,
+                   icc.h,
+                   icc.bytesperrow,
+                   icc.bitsperpixel,
+                   icc.numcomponents,
+                   icc.numplanes,
+                   icc.numplanes_str(),
+                   icc.colorspace,
+                   icc.colorspace_str(),
+                   icc.comptype,
+                   icc.comptype_str(),
+                   icc.hvformat,
+                   icc.hvformat_str(),
+                   icc.pixelorder,
+                   icc.pixelorder_str(),
+                   icc.version);
       }
 
-    fmt::print("  - id: {}\n"
+    if(!found)
+      throw std::runtime_error("no IMAG control chunk found");
+  }
+
+  static
+  void
+  print_3do_lrform_info(cspan<uint8_t> data_)
+  {
+    const int w = ((data_.size() == (320 * 240 * 2)) ? 320 : 352);
+    const int h = ((data_.size() == (320 * 240 * 2)) ? 240 : 288);
+    fmt::print("  - type: raw LRFORM\n"
                "  - w: {}\n"
                "  - h: {}\n"
-               "  - bytesperrow: {}\n"
-               "  - bitsperpixel: {}\n"
-               "  - numcomponents: {}\n"
-               "  - numplanes: {} ({})\n"
-               "  - colorspace: {} ({})\n"
-               "  - comptype: {} ({})\n"
-               "  - hvformat: {} ({})\n"
-               "  - pixelorder: {} ({})\n"
-               "  - version: {}\n"
-               ,
-               icc.id.str(),
-               icc.w,
-               icc.h,
-               icc.bytesperrow,
-               icc.bitsperpixel,
-               icc.numcomponents,
-               icc.numplanes,
-               icc.numplanes_str(),
-               icc.colorspace,
-               icc.colorspace_str(),
-               icc.comptype,
-               icc.comptype_str(),
-               icc.hvformat,
-               icc.hvformat_str(),
-               icc.pixelorder,
-               icc.pixelorder_str(),
-               icc.version);
+               "  - bpp: 16\n"
+               "  - size: {}\n",
+               w,h,data_.size());
+  }
+
+  static
+  void
+  print_nfs_shpm_info(cspan<uint8_t> data_)
+  {
+    ByteReader br;
+    if(data_.size() < 16)
+      throw fmt::exception("NFS SHPM file is truncated: {} bytes",data_.size());
+
+    br.reset(data_);
+    br.skip(4);
+    const uint32_t file_len  = br.u32be();
+    const uint32_t obj_count = br.u32be();
+    br.skip(4);
+
+    if(obj_count > ((data_.size() - 16) / 8))
+      throw fmt::exception("NFS SHPM object count {} exceeds file size {}",
+                           obj_count,data_.size());
+
+    fmt::print("  - type: NFS SHPM\n"
+               "  - length: {}\n"
+               "  - objects: {}\n",
+               file_len,obj_count);
+
+    for(uint32_t i = 0; i < obj_count; i++)
+      {
+        char obj_id[5] = {};
+        br.read(obj_id,4);
+        const uint32_t off = br.u32be();
+        fmt::print("   - id: '{}'; offset: {}",obj_id,off);
+        if((off <= data_.size()) && ((data_.size() - off) >= 8))
+          {
+            ByteReader obr;
+            obr.reset(data_);
+            obr.seek(off);
+            const uint8_t otype = obr.u8();
+            obr.skip(3);
+            const uint16_t ow = obr.u16be();
+            const uint16_t oh = obr.u16be();
+            fmt::print("; type: 0x{:02X}; w: {}; h: {}",otype,ow,oh);
+          }
+        fmt::print("\n");
+      }
+  }
+
+  static void print_data_info(cspan<uint8_t> data_);
+
+  static
+  void
+  print_nfs_wwww_info(cspan<uint8_t> data_)
+  {
+    ByteReader br;
+    if(data_.size() < 8)
+      throw fmt::exception("NFS wwww file is truncated: {} bytes",data_.size());
+
+    br.reset(data_);
+    br.skip(4);
+    const uint32_t count = br.u32be();
+    if(count > ((data_.size() - 8) / 4))
+      throw fmt::exception("NFS wwww entry count {} exceeds file size {}",
+                           count,data_.size());
+
+    std::vector<uint32_t> offsets(count);
+    for(uint32_t i = 0; i < count; i++)
+      offsets[i] = br.u32be();
+
+    fmt::print("  - type: NFS wwww\n"
+               "  - entries: {}\n",
+               count);
+
+    for(uint32_t i = 0; i < count; i++)
+      {
+        const size_t start = offsets[i];
+        if(start == 0)
+          continue;
+        uint32_t next_idx = (i + 1);
+        while((next_idx < count) && (offsets[next_idx] == 0))
+          next_idx++;
+        const size_t end = ((next_idx < count) ? static_cast<size_t>(offsets[next_idx]) : data_.size());
+        if((start <= data_.size()) && (end <= data_.size()) && (end >= start))
+          {
+            fmt::print(" - entry {} [{}, {}):\n",i,start,end);
+            l::print_data_info(data_(start,end));
+          }
+      }
+  }
+
+  static
+  void
+  print_stbi_info(const uint32_t type_,
+                  cspan<uint8_t> data_)
+  {
+    int w = 0, h = 0, comp = 0;
+    if(!stbi_info(data_,w,h,comp))
+      throw std::runtime_error("failed to read image header");
+
+    fmt::print("  - format: {}\n"
+               "  - w: {}\n"
+               "  - h: {}\n"
+               "  - channels: {}\n",
+               Chunk::idstr(type_),w,h,comp);
+  }
+
+  static
+  void
+  print_data_info(cspan<uint8_t> data_)
+  {
+    const uint32_t type = IdentifyFile::identify(data_);
+    switch(type)
+      {
+      case FILE_ID_3DO_CEL:
+      case FILE_ID_3DO_ANIM:
+        l::print_3do_cel_info(data_);
+        break;
+      case FILE_ID_3DO_IMAGE:
+        l::print_3do_image_info(data_);
+        break;
+      case FILE_ID_3DO_BANNER:
+        l::print_3do_banner_info(data_);
+        break;
+      case FILE_ID_3DO_LRFORM:
+        l::print_3do_lrform_info(data_);
+        break;
+      case FILE_ID_NFS_SHPM:
+        l::print_nfs_shpm_info(data_);
+        break;
+      case FILE_ID_NFS_WWWW:
+        l::print_nfs_wwww_info(data_);
+        break;
+      case FILE_ID_BMP:
+      case FILE_ID_PNG:
+      case FILE_ID_JPG:
+      case FILE_ID_GIF:
+      case FILE_ID_PSD:
+      case FILE_ID_PIC:
+      case FILE_ID_PNM:
+      case FILE_ID_HDR:
+      case FILE_ID_TGA:
+        l::print_stbi_info(type,data_);
+        break;
+      default:
+        throw std::runtime_error("unknown file type");
+      }
   }
 
   static
   void
   info(const fs::path &filepath_)
   {
-    uint32_t type;
-    ByteVec  data;
+    ByteVec data;
 
     fmt::print("{}:\n",filepath_);
 
     ReadFile::read(filepath_,data);
-
-    type = IdentifyFile::identify(data);
-    switch(type)
-      {
-      case FILE_ID_3DO_CEL:
-        l::print_3do_cel_info(data);
-        break;
-      case FILE_ID_3DO_IMAGE:
-        l::print_3do_image_info(data);
-        break;
-      case FILE_ID_3DO_BANNER:
-        l::print_3do_banner_info(data);
-        break;
-      case FILE_ID_3DO_ANIM:
-        l::print_3do_cel_info(data);
-        break;
-      case FILE_ID_BMP:
-      case FILE_ID_PNG:
-      case FILE_ID_JPG:
-      case FILE_ID_GIF:
-        fmt::print(" - not yet implemented\n");
-        break;
-      default:
-        fmt::print(" - unknown file type\n");
-        break;
-      }
+    l::print_data_info(data);
   }
 }
 

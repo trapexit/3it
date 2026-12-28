@@ -29,3 +29,4 @@ int      stbi_write(const Bitmap                &bitmap,
                     const std::filesystem::path &filepath,
                     const std::string            format);
 uint32_t stbi_identify(cPDAT data);
+bool     stbi_info(cPDAT data, int &w, int &h, int &comp);
