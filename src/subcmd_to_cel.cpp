@@ -23,6 +23,7 @@
 #include "cel_packer.hpp"
 #include "cel_types.hpp"
 #include "chunk_ids.hpp"
+#include "chunk_sizes.hpp"
 #include "clamp.hpp"
 #include "convert.hpp"
 #include "fp12_20.hpp"
@@ -35,6 +36,7 @@
 
 #include "fmt.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <cstdint>
 
@@ -240,12 +242,35 @@ namespace l
   }
 
   static
+  size_t
+  candidate_total_size(const CelType &celtype_,
+                       const ByteVec &pdat_,
+                       const PLUT    &plut_,
+                       const bool     write_plut_)
+  {
+    size_t size = pdat_.size();
+
+    if(write_plut_ && celtype_.coded && !plut_.empty())
+      {
+        const size_t plut_entries =
+          std::max<size_t>(plut_.size(),plut_.min_size(celtype_.bpp));
+        size += (CHUNK_HDR_SIZE +
+                 CHUNK_PLUT_SIZE_SIZE +
+                 (plut_entries * CHUNK_PLUT_VAL_SIZE));
+      }
+
+    return size;
+  }
+
+  static
   bool
   find_smallest_regular(Bitmap  &bitmap_,
                         CelType &celtype_,
                         PLUT    &plut_,
                         ByteVec &pdat_,
-                        const bool allow_zero_transparency_)
+                        const bool allow_zero_transparency_,
+                        const bool write_plut_,
+                        const bool allow_lossy_)
   {
     CelType tmp_celtype;
     PLUT    tmp_plut;
@@ -255,8 +280,11 @@ namespace l
     ByteVec best_pdat;
     CelType best_celtype;
     Bitmap  best_bitmap;
+    size_t  best_size = 0;
     bool    tmp_zero_transparency;
     bool    best_zero_transparency = false;
+    const bool has_transparent = bitmap_.has_transparent();
+    const bool rgb332_lossless = convert::is_lossless_rgb332_rep8(bitmap_);
     std::array<bool,2>    packeds   = {false, true};
     std::array<bool,2>    codeds    = {false, true};
     std::array<uint8_t,6> bpps      = {1,2,4,6,8,16};
@@ -272,6 +300,9 @@ namespace l
           {
             for(const auto coded : codeds)
               {
+                if((bpp == 8) && !coded && !allow_lossy_ && !rgb332_lossless)
+                  continue;
+
                 tmp_celtype.bpp    = bpp;
                 tmp_celtype.lrform = false;
                 tmp_celtype.packed = packed;
@@ -289,13 +320,20 @@ namespace l
                     continue;
                   }
 
-                if(!best_pdat.empty() && (tmp_pdat.size() >= best_pdat.size()))
+                if(!packed && has_transparent && !tmp_zero_transparency)
+                  continue;
+
+                const size_t tmp_size =
+                  l::candidate_total_size(tmp_celtype,tmp_pdat,tmp_plut,write_plut_);
+
+                if(!best_pdat.empty() && (tmp_size >= best_size))
                   continue;
 
                 best_celtype = tmp_celtype;
                 best_pdat    = tmp_pdat;
                 best_plut    = tmp_plut;
                 best_bitmap  = bitmap_;
+                best_size    = tmp_size;
                 best_zero_transparency = tmp_zero_transparency;
               }
           }
@@ -314,7 +352,9 @@ namespace l
                          CelType &celtype_,
                          PLUT    &plut_,
                          ByteVec &pdat_,
-                         const bool allow_zero_transparency_)
+                         const bool allow_zero_transparency_,
+                         const bool write_plut_,
+                         const bool allow_lossy_)
   {
     CelType tmp_celtype;
     PLUT    tmp_plut;
@@ -324,8 +364,11 @@ namespace l
     ByteVec best_pdat;
     CelType best_celtype;
     Bitmap  best_bitmap;
+    size_t  best_size = 0;
     bool    tmp_zero_transparency;
     bool    best_zero_transparency = false;
+    const bool has_transparent = bitmap_.has_transparent();
+    const bool rgb332_lossless = convert::is_lossless_rgb332_rep8(bitmap_);
     std::array<int,4>     rotations = {0,90,180,270};
     std::array<bool,2>    packeds   = {false, true};
     std::array<bool,2>    codeds    = {false, true};
@@ -345,6 +388,9 @@ namespace l
               {
                 for(const auto coded : codeds)
                   {
+                    if((bpp == 8) && !coded && !allow_lossy_ && !rgb332_lossless)
+                      continue;
+
                     tmp_celtype.bpp    = bpp;
                     tmp_celtype.lrform = false;
                     tmp_celtype.packed = packed;
@@ -362,13 +408,20 @@ namespace l
                         continue;
                       }
 
-                    if(!best_pdat.empty() && (tmp_pdat.size() >= best_pdat.size()))
+                    if(!packed && has_transparent && !tmp_zero_transparency)
+                      continue;
+
+                    const size_t tmp_size =
+                      l::candidate_total_size(tmp_celtype,tmp_pdat,tmp_plut,write_plut_);
+
+                    if(!best_pdat.empty() && (tmp_size >= best_size))
                       continue;
 
                     best_celtype = tmp_celtype;
                     best_pdat    = tmp_pdat;
                     best_plut    = tmp_plut;
                     best_bitmap  = bitmap_;
+                    best_size    = tmp_size;
                     best_zero_transparency = tmp_zero_transparency;
                   }
               }
@@ -414,13 +467,17 @@ namespace l
                                                    celtype,
                                                    plut,
                                                    pdat,
-                                                   allow_zero_transparency);
+                                                   allow_zero_transparency,
+                                                   opts_.write_plut,
+                                                   opts_.allow_lossy);
     else if(opts_.find_smallest == "rotation")
       zero_transparency = l::find_smallest_rotation(bitmap_,
                                                     celtype,
                                                     plut,
                                                     pdat,
-                                                    allow_zero_transparency);
+                                                    allow_zero_transparency,
+                                                    opts_.write_plut,
+                                                    opts_.allow_lossy);
     else
       throw std::runtime_error("Unknown request");
 

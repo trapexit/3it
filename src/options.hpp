@@ -102,6 +102,7 @@ public:
     bool        lrform            = false;
     bool        packed            = false;
     bool        write_plut        = true;
+    bool        allow_lossy       = false;
     int         rotation          = 0;
     std::string find_smallest;
     std::uint32_t    transparent;

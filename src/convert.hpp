@@ -63,19 +63,24 @@ namespace convert
   void to_bitmap(const std::filesystem::path &filepath,
                  BitmapVec                   &bitmaps);
 
+  bool is_lossless_rgb332_rep8(const Bitmap &bitmap);
+
   bool bitmap_to_cel(const Bitmap  &bitmap,
                      const CelType &celtype,
                      ByteVec       &pdat,
                      PLUT          &plut,
                      bool           allow_zero_transparency = true);
 
-  void bitmap_to_uncoded_unpacked_lrform_16bpp(const Bitmap &bitmap,
-                                               ByteVec      &pdat);
+  bool bitmap_to_uncoded_unpacked_lrform_16bpp(const Bitmap &bitmap,
+                                               ByteVec      &pdat,
+                                               bool          allow_zero_transparency = false);
 
-  void bitmap_to_uncoded_unpacked_linear_8bpp(const Bitmap &bitmap,
-                                              ByteVec      &pdat);
-  void bitmap_to_uncoded_unpacked_linear_16bpp(const Bitmap &bitmap,
-                                               ByteVec      &pdat);
+  bool bitmap_to_uncoded_unpacked_linear_8bpp(const Bitmap &bitmap,
+                                              ByteVec      &pdat,
+                                              bool          allow_zero_transparency = false);
+  bool bitmap_to_uncoded_unpacked_linear_16bpp(const Bitmap &bitmap,
+                                               ByteVec      &pdat,
+                                               bool          allow_zero_transparency = false);
 
   bool bitmap_to_uncoded_packed_linear_8bpp(const Bitmap &bitmap,
                                             ByteVec      &pdat,
@@ -84,24 +89,30 @@ namespace convert
                                              ByteVec      &pdat,
                                              bool          allow_zero_transparency = true);
 
-  void bitmap_to_coded_unpacked_linear_1bpp(const Bitmap &bitmap,
+  bool bitmap_to_coded_unpacked_linear_1bpp(const Bitmap &bitmap,
                                             ByteVec      &pdat,
-                                            PLUT         &plut);
-  void bitmap_to_coded_unpacked_linear_2bpp(const Bitmap &bitmap,
+                                            PLUT         &plut,
+                                            bool          allow_zero_transparency = false);
+  bool bitmap_to_coded_unpacked_linear_2bpp(const Bitmap &bitmap,
                                             ByteVec      &pdat,
-                                            PLUT         &plut);
-  void bitmap_to_coded_unpacked_linear_4bpp(const Bitmap &bitmap,
+                                            PLUT         &plut,
+                                            bool          allow_zero_transparency = false);
+  bool bitmap_to_coded_unpacked_linear_4bpp(const Bitmap &bitmap,
                                             ByteVec      &pdat,
-                                            PLUT         &plut);
-  void bitmap_to_coded_unpacked_linear_6bpp(const Bitmap &bitmap,
+                                            PLUT         &plut,
+                                            bool          allow_zero_transparency = false);
+  bool bitmap_to_coded_unpacked_linear_6bpp(const Bitmap &bitmap,
                                             ByteVec      &pdat,
-                                            PLUT         &plut);
-  void bitmap_to_coded_unpacked_linear_8bpp(const Bitmap &bitmap,
+                                            PLUT         &plut,
+                                            bool          allow_zero_transparency = false);
+  bool bitmap_to_coded_unpacked_linear_8bpp(const Bitmap &bitmap,
                                             ByteVec      &pdat,
-                                            PLUT         &plut);
-  void bitmap_to_coded_unpacked_linear_16bpp(const Bitmap &bitmap,
+                                            PLUT         &plut,
+                                            bool          allow_zero_transparency = false);
+  bool bitmap_to_coded_unpacked_linear_16bpp(const Bitmap &bitmap,
                                              ByteVec      &pdat,
-                                             PLUT         &plut);
+                                             PLUT         &plut,
+                                             bool          allow_zero_transparency = false);
 
   bool bitmap_to_coded_packed_linear_1bpp(const Bitmap &bitmap,
                                           ByteVec      &pdat,
