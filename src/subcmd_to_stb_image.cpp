@@ -60,7 +60,8 @@ namespace l
     return filepath;
   }
 
-  void
+  static
+  bool
   to_stb_image(const fs::path         &input_filepath_,
                const Options::ToImage &opts_,
                const std::string       type_)
@@ -68,6 +69,7 @@ namespace l
     int rv;
     ByteVec data;
     BitmapVec bitmaps;
+    bool success = true;
 
     ReadFile::read(input_filepath_,data);
     if(data.empty())
@@ -90,8 +92,13 @@ namespace l
         if(rv)
           fmt::print(" - {}\n",output_filepath);
         else
-          fmt::print(" - ERROR - failed writing file {}",output_filepath);
+          {
+            fmt::print(" - ERROR - failed writing file {}\n",output_filepath);
+            success = false;
+          }
       }
+
+    return success;
   }
 
   static
@@ -113,7 +120,7 @@ namespace l
   }
 
   static
-  void
+  bool
   handle_file(const fs::path         &filepath_,
               const Options::ToImage &opts_,
               const std::string      &type_)
@@ -123,36 +130,43 @@ namespace l
     if(l::same_extension(filepath_,opts_,type_))
       {
         fmt::print(" - WARNING - skipping file with target extension\n");
-        return;
+        return true;
       }
 
     try
       {
-        l::to_stb_image(filepath_,opts_,type_);
+        return l::to_stb_image(filepath_,opts_,type_);
       }
     catch(const std::system_error &e_)
       {
         fmt::print(" - ERROR - {} ({})\n",e_.what(),e_.code().message());
       }
-    catch(const std::runtime_error &e_)
+    catch(const std::exception &e_)
       {
         fmt::print(" - ERROR - {}\n",e_.what());
       }
+
+    return false;
   }
 
   static
-  void
+  bool
   handle_dir(const fs::path         &dirpath_,
              const Options::ToImage &opts_,
              const std::string      &type_)
   {
+    bool success = true;
+
     for(const fs::directory_entry &de : fs::recursive_directory_iterator(dirpath_))
       {
         if(!de.is_regular_file())
           continue;
 
-        l::handle_file(de.path(),opts_,type_);
+        if(!l::handle_file(de.path(),opts_,type_))
+          success = false;
       }
+
+    return success;
   }
 }
 
@@ -162,14 +176,25 @@ namespace SubCmd
   to_stb_image(const Options::ToImage &opts_,
                const std::string      &type_)
   {
+    bool success = true;
+
     for(const auto &filepath : opts_.filepaths)
       {
         fs::directory_entry de(filepath);
 
         if(de.is_regular_file())
-          l::handle_file(de.path(),opts_,type_);
+          {
+            if(!l::handle_file(de.path(),opts_,type_))
+              success = false;
+          }
         else if(de.is_directory())
-          l::handle_dir(de.path(),opts_,type_);
+          {
+            if(!l::handle_dir(de.path(),opts_,type_))
+              success = false;
+          }
       }
+
+    if(!success)
+      throw fmt::exception("one or more {} conversions failed",type_);
   }
 }

@@ -151,6 +151,7 @@ generate_ccb_flag_argparser(CLI::App          *subcmd_,
   ADD_FLAG(ppabs);
   ADD_FLAG(ldsize);
   ADD_FLAG(ldprs);
+  ADD_FLAG(ldppmp);
   ADD_FLAG(ldplut);
   ADD_FLAG(ccbpre);
   ADD_FLAG(yoxy);
@@ -507,7 +508,7 @@ generate_to_lrform_argparser(CLI::App          &app_,
                  "  {dirpath}: base path of filepath\n"
                  "  {filename}: just the input filename without extension\n"
                  "  {origext}: input file extension (with .)\n"
-                 "  {ext}: '.imag'\n"
+                 "  {ext}: '.lrform'\n"
                  "  {w}: image width\n"
                  "  {h}: image height\n"
                  "  {_name}: internal name of the image prefixed with '_' if supported, else empty\n"
@@ -753,6 +754,11 @@ main(int    argc_,
       return 1;
     }
   catch(const std::runtime_error &e_)
+    {
+      fmt::print("{}\n",e_.what());
+      return 1;
+    }
+  catch(const std::exception &e_)
     {
       fmt::print("{}\n",e_.what());
       return 1;

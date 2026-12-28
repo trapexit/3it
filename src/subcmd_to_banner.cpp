@@ -87,8 +87,8 @@ namespace l
                        bitmap.h);
           }
 
-        if(((bitmap.w != 320) && (bitmap.h != 240)) ||
-           ((bitmap.w != 352) && (bitmap.h != 288)))
+        if(!(((bitmap.w == 320) && (bitmap.h == 240)) ||
+             ((bitmap.w == 352) && (bitmap.h == 288))))
           {
             fmt::print(" - WARNING - non-fullscreen banners are not supported by 3DO OS\n");
           }
@@ -121,7 +121,7 @@ namespace l
   }
 
   static
-  void
+  bool
   handle_file(const fs::path          &filepath_,
               const Options::ToBanner &opts_)
   {
@@ -130,35 +130,43 @@ namespace l
     if(l::same_extension(filepath_,opts_))
       {
         fmt::print(" - WARNING - skipping file with target extension\n");
-        return;
+        return true;
       }
 
     try
       {
         l::to_banner(filepath_,opts_);
+        return true;
       }
     catch(const std::system_error &e_)
       {
         fmt::print(" - ERROR - {} ({})\n",e_.what(),e_.code().message());
       }
-    catch(const std::runtime_error &e_)
+    catch(const std::exception &e_)
       {
         fmt::print(" - ERROR - {}\n",e_.what());
       }
+
+    return false;
   }
 
   static
-  void
+  bool
   handle_dir(const fs::path          &dirpath_,
              const Options::ToBanner &opts_)
   {
+    bool success = true;
+
     for(const fs::directory_entry &de : fs::recursive_directory_iterator(dirpath_))
       {
         if(!de.is_regular_file())
           continue;
 
-        l::handle_file(de.path(),opts_);
+        if(!l::handle_file(de.path(),opts_))
+          success = false;
       }
+
+    return success;
   }
 }
 
@@ -167,14 +175,25 @@ namespace SubCmd
   void
   to_banner(const Options::ToBanner &opts_)
   {
+    bool success = true;
+
     for(const auto &filepath : opts_.filepaths)
       {
         fs::directory_entry de(filepath);
 
         if(de.is_regular_file())
-          l::handle_file(de.path(),opts_);
+          {
+            if(!l::handle_file(de.path(),opts_))
+              success = false;
+          }
         else if(de.is_directory())
-          l::handle_dir(de.path(),opts_);
+          {
+            if(!l::handle_dir(de.path(),opts_))
+              success = false;
+          }
       }
+
+    if(!success)
+      throw fmt::exception("one or more banner conversions failed");
   }
 }

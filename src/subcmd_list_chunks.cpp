@@ -29,7 +29,8 @@ namespace fs = std::filesystem;
 
 namespace l
 {
-  void
+  static
+  bool
   list_chunks(const fs::path &filepath_)
   {
     uint32_t type;
@@ -45,10 +46,15 @@ namespace l
     if(!IdentifyFile::chunked_type(type))
       {
         fmt::print("ERROR - not a recognized 3DO chunked file: {}\n",filepath_);
-        return;
+        return false;
       }
 
     ChunkReader::chunkify(data,chunks);
+    if(chunks.empty())
+      {
+        fmt::print("ERROR - no valid 3DO chunks found: {}\n",filepath_);
+        return false;
+      }
 
     for(uint32_t i = 0; i < chunks.size(); i++)
       {
@@ -65,6 +71,8 @@ namespace l
                    chunk.size(),
                    offset);
       }
+
+    return true;
   }
 }
 
@@ -73,7 +81,15 @@ namespace SubCmd
   void
   list_chunks(const Options::ListChunks &opts_)
   {
+    bool success = true;
+
     for(const auto &filepath : opts_.filepaths)
-      l::list_chunks(filepath);
+      {
+        if(!l::list_chunks(filepath))
+          success = false;
+      }
+
+    if(!success)
+      throw fmt::exception("one or more files failed chunk listing");
   }
 }

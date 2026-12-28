@@ -155,10 +155,7 @@ namespace l
 
     type = IdentifyFile::identify(data);
     if(!IdentifyFile::chunked_type(type))
-      {
-        fmt::print("ERROR - not a recognized 3DO chunked file: {}\n",filepath_);
-        return;
-      }
+      throw fmt::exception("ERROR - not a recognized 3DO chunked file: {}",filepath_);
 
     ChunkReader::chunkify(data,chunks);
 

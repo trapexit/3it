@@ -61,11 +61,12 @@ namespace l
   }
 
   static
-  void
+  bool
   to_lrform(const fs::path          &input_filepath_,
             const Options::ToLRFORM &opts_)
   {
     BitmapVec bitmaps;
+    bool success = true;
 
     convert::to_bitmap(input_filepath_,bitmaps);
     if(bitmaps.empty())
@@ -81,7 +82,7 @@ namespace l
         if(bitmap.h & 0x1)
           {
             bitmap.h--;
-            fmt::print(" - WARNING - banners need to be an even number of vertical lines"
+            fmt::print(" - WARNING - LRFORM images need to be an even number of vertical lines"
                        ": truncating from {} to {} lines\n",
                        bitmap.h + 1,
                        bitmap.h);
@@ -94,7 +95,8 @@ namespace l
         rv = f.open_write_trunc(output_filepath);
         if(rv < 0)
           {
-            fmt::print(" - {}: {}\n",output_filepath,strerror(-rv));
+            fmt::print(" - ERROR - {}: {}\n",output_filepath,strerror(-rv));
+            success = false;
             continue;
           }
 
@@ -106,6 +108,8 @@ namespace l
 
         fmt::print(" - {}\n",output_filepath);
       }
+
+    return success;
   }
 
   static
@@ -122,7 +126,7 @@ namespace l
   }
 
   static
-  void
+  bool
   handle_file(const fs::path          &filepath_,
               const Options::ToLRFORM &opts_)
   {
@@ -131,35 +135,42 @@ namespace l
     if(l::same_extension(filepath_,opts_))
       {
         fmt::print(" - WARNING - skipping file with target extension\n");
-        return;
+        return true;
       }
 
     try
       {
-        l::to_lrform(filepath_,opts_);
+        return l::to_lrform(filepath_,opts_);
       }
     catch(const std::system_error &e_)
       {
         fmt::print(" - ERROR - {} ({})\n",e_.what(),e_.code().message());
       }
-    catch(const std::runtime_error &e_)
+    catch(const std::exception &e_)
       {
         fmt::print(" - ERROR - {}\n",e_.what());
       }
+
+    return false;
   }
 
   static
-  void
+  bool
   handle_dir(const fs::path          &dirpath_,
              const Options::ToLRFORM &opts_)
   {
+    bool success = true;
+
     for(const fs::directory_entry &de : fs::recursive_directory_iterator(dirpath_))
       {
         if(!de.is_regular_file())
           continue;
 
-        l::handle_file(de.path(),opts_);
+        if(!l::handle_file(de.path(),opts_))
+          success = false;
       }
+
+    return success;
   }
 }
 
@@ -168,14 +179,25 @@ namespace SubCmd
   void
   to_lrform(const Options::ToLRFORM &opts_)
   {
+    bool success = true;
+
     for(auto const &filepath : opts_.filepaths)
       {
         fs::directory_entry de(filepath);
 
         if(de.is_regular_file())
-          l::handle_file(de.path(),opts_);
+          {
+            if(!l::handle_file(de.path(),opts_))
+              success = false;
+          }
         else if(de.is_directory())
-          l::handle_dir(de.path(),opts_);
+          {
+            if(!l::handle_dir(de.path(),opts_))
+              success = false;
+          }
       }
+
+    if(!success)
+      throw fmt::exception("one or more LRFORM conversions failed");
   }
 }

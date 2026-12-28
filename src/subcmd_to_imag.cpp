@@ -186,7 +186,7 @@ namespace l
       {
         fmt::print(" - ERROR - {} ({})\n",e_.what(),e_.code().message());
       }
-    catch(const std::runtime_error &e_)
+    catch(const std::exception &e_)
       {
         fmt::print(" - ERROR - {}\n",e_.what());
       }

@@ -518,15 +518,29 @@ namespace l
   }
 
   static
-  void
+  bool
   info(const fs::path &filepath_)
   {
     ByteVec data;
 
     fmt::print("{}:\n",filepath_);
 
-    ReadFile::read(filepath_,data);
-    l::print_data_info(data);
+    try
+      {
+        ReadFile::read(filepath_,data);
+        l::print_data_info(data);
+        return true;
+      }
+    catch(const std::system_error &e_)
+      {
+        fmt::print(" - ERROR - {} ({})\n",e_.what(),e_.code().message());
+      }
+    catch(const std::exception &e_)
+      {
+        fmt::print(" - ERROR - {}\n",e_.what());
+      }
+
+    return false;
   }
 }
 
@@ -535,7 +549,15 @@ namespace SubCmd
   void
   info(const Options::Info &opts_)
   {
+    bool success = true;
+
     for(const auto &filepath : opts_.filepaths)
-      l::info(filepath);
+      {
+        if(!l::info(filepath))
+          success = false;
+      }
+
+    if(!success)
+      throw fmt::exception("failed to inspect one or more files");
   }
 }
