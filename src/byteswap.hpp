@@ -42,33 +42,19 @@ byteswap(const uint8_t v_)
 
 static
 inline
-int16_t
-byteswap(const int16_t v_)
-{
-  return (((v_ & INT16_C(0x00FF)) << 8) |
-          ((v_ & INT16_C(0xFF00)) >> 8));
-
-}
-
-static
-inline
 uint16_t
 byteswap(const uint16_t v_)
 {
-  return (((v_ & UINT16_C(0x00FF)) << 8) |
-          ((v_ & UINT16_C(0xFF00)) >> 8));
-
+  return static_cast<uint16_t>(((v_ & UINT16_C(0x00FF)) << 8) |
+                               ((v_ & UINT16_C(0xFF00)) >> 8));
 }
 
 static
 inline
-int32_t
-byteswap(const int32_t v_)
+int16_t
+byteswap(const int16_t v_)
 {
-  return (((v_ & INT32_C(0x000000FF)) << 24) |
-          ((v_ & INT32_C(0x0000FF00)) <<  8) |
-          ((v_ & INT32_C(0x00FF0000)) >>  8) |
-          ((v_ & INT32_C(0xFF000000)) >> 24));
+  return static_cast<int16_t>(byteswap(static_cast<uint16_t>(v_)));
 }
 
 static
@@ -80,6 +66,14 @@ byteswap(const uint32_t v_)
           ((v_ & UINT32_C(0x0000FF00)) <<  8) |
           ((v_ & UINT32_C(0x00FF0000)) >>  8) |
           ((v_ & UINT32_C(0xFF000000)) >> 24));
+}
+
+static
+inline
+int32_t
+byteswap(const int32_t v_)
+{
+  return static_cast<int32_t>(byteswap(static_cast<uint32_t>(v_)));
 }
 
 template<typename T>

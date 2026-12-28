@@ -34,7 +34,6 @@
 #include "packed.hpp"
 #include "pdat.hpp"
 #include "pixel_converter.hpp"
-#include "pixel_converter.hpp"
 #include "pixel_writer.hpp"
 #include "pixel_writer_coded_8bpp_amv.hpp"
 #include "read_file.hpp"
@@ -650,7 +649,7 @@ convert::lrform_to_bitmap(cspan<u8>  data_,
   else
     throw fmt::exception("data must be exactly 153600 or 202752 bytes");
 
- convert:uncoded_unpacked_lrform_16bpp_to_bitmap(pdat,bitmaps_.back());
+  convert::uncoded_unpacked_lrform_16bpp_to_bitmap(pdat,bitmaps_.back());
 }
 
 void
@@ -2245,7 +2244,7 @@ convert::bitmap_to_cel(const Bitmap  &bitmap_,
   if(custom_ppmpc_ != nullptr)
     *custom_ppmpc_ = 0;
 
-  switch(celtype_.switchable)
+  switch(celtype_.switchable())
     {
     case (UNCODED|UNPACKED|LRFORM|BPP_16):
       return convert::bitmap_to_uncoded_unpacked_lrform_16bpp(bitmap_,pdat_,allow_zero_transparency_);
