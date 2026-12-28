@@ -243,7 +243,7 @@ to_bitmap(CelControlChunk &ccc_,
       convert::coded_packed_linear_8bpp_to_bitmap(pdat_,plut_,amv_pdv0,b_,amv_pdv1,ccc_.ccb_Flags);
       break;
     case CODED_PACKED_LINEAR_16BPP:
-      convert::coded_packed_linear_16bpp_to_bitmap(pdat_,plut_,ccc_.pluta(),b_);
+      convert::coded_packed_linear_16bpp_to_bitmap(pdat_,plut_,ccc_.pluta(),b_,ccc_.ccb_PPMPC,ccc_.ccb_Flags);
       break;
 
     case CODED_UNPACKED_LINEAR_1BPP:
@@ -262,7 +262,7 @@ to_bitmap(CelControlChunk &ccc_,
       convert::coded_unpacked_linear_8bpp_to_bitmap(pdat_,plut_,amv_pdv0,b_,amv_pdv1,ccc_.ccb_Flags);
       break;
     case CODED_UNPACKED_LINEAR_16BPP:
-      convert::coded_unpacked_linear_16bpp_to_bitmap(pdat_,plut_,ccc_.pluta(),b_);
+      convert::coded_unpacked_linear_16bpp_to_bitmap(pdat_,plut_,ccc_.pluta(),b_,ccc_.ccb_PPMPC,ccc_.ccb_Flags);
       break;
 
     default:
@@ -513,6 +513,31 @@ emit_ccb_piece(CelControlChunk                                &ccc_,
     ::flush_ccb_chain(chain_,bitmaps_);
 }
 
+static
+cPDAT
+extract_pdat_and_preamble(const Chunk     &chunk_,
+                          CelControlChunk &ccc_)
+{
+  if(!ccc_)
+    throw fmt::exception("PDAT chunk precedes CCB chunk");
+
+  const u32 offset = (ccc_.ccbpre() ? 0u : (ccc_.packed() ? 4u : 8u));
+  if(chunk_.data_size() < offset)
+    throw fmt::exception("PDAT chunk too small for preamble: {} < {}",
+                         chunk_.data_size(),offset);
+
+  if(!ccc_.ccbpre())
+    {
+      ByteReader br;
+      br.reset(chunk_.data(),offset);
+      ccc_.ccb_PRE0 = br.u32be();
+      if(ccc_.unpacked())
+        ccc_.ccb_PRE1 = br.u32be();
+    }
+
+  return cPDAT(chunk_.data(),chunk_.data_size() - offset,offset);
+}
+
 void
 convert::cel_to_bitmap(cspan<u8>       data_,
                        std::vector<Bitmap> &bitmaps_)
@@ -541,17 +566,10 @@ convert::cel_to_bitmap(cspan<u8>       data_,
           break;
         case CHUNK_PDAT:
           {
-            u32 offset;
-
             if(ccc && pdat)
               ::emit_ccb_piece(ccc,pdat,plut,chain,bitmaps_);
 
-            offset = (ccc.ccbpre() ? 0 : (ccc.packed() ? 4 : 8));
-            if(chunk.data_size() < offset)
-              throw fmt::exception("PDAT chunk too small for preamble: {} < {}",
-                                   chunk.data_size(),offset);
-
-            pdat = cPDAT(chunk.data(),chunk.data_size()-offset,offset);
+            pdat = ::extract_pdat_and_preamble(chunk,ccc);
           }
           break;
         case CHUNK_PLUT:
@@ -605,7 +623,7 @@ convert::anim_to_bitmap(cspan<u8>       data_,
           break;
         case CHUNK_PDAT:
           {
-            cPDAT pdat(chunk.data(),chunk.data_size());
+            cPDAT pdat = ::extract_pdat_and_preamble(chunk,ccc);
             bitmaps_.emplace_back();
             ::to_bitmap(ccc,pdat,plut,bitmaps_.back());
           }
@@ -2105,12 +2123,14 @@ convert::coded_packed_linear_8bpp_to_bitmap(cPDAT       pdat_,
 }
 
 void
-convert::coded_packed_linear_16bpp_to_bitmap(cPDAT          pdat_,
-                                             const PLUT    &plut_,
-                                             const u8  pluta_,
-                                             Bitmap        &bitmap_)
+convert::coded_packed_linear_16bpp_to_bitmap(cPDAT       pdat_,
+                                             const PLUT &plut_,
+                                             const u8    pluta_,
+                                             Bitmap     &bitmap_,
+                                             const u32   pixc_,
+                                             const u32   ccb_flags_)
 {
-  ::coded_packed_linear_to_bitmap(16,pdat_,plut_,pluta_,bitmap_);
+  ::coded_packed_linear_to_bitmap(16,pdat_,plut_,pluta_,bitmap_,pixc_,ccb_flags_);
 }
 
 static
@@ -2222,12 +2242,14 @@ convert::coded_unpacked_linear_8bpp_to_bitmap(cPDAT       pdat_,
 }
 
 void
-convert::coded_unpacked_linear_16bpp_to_bitmap(cPDAT          pdat_,
-                                               const PLUT    &plut_,
-                                               const u8  pluta_,
-                                               Bitmap        &bitmap_)
+convert::coded_unpacked_linear_16bpp_to_bitmap(cPDAT       pdat_,
+                                               const PLUT &plut_,
+                                               const u8    pluta_,
+                                               Bitmap     &bitmap_,
+                                               const u32   pixc_,
+                                               const u32   ccb_flags_)
 {
-  ::coded_unpacked_linear_to_bitmap(16,pdat_,plut_,pluta_,bitmap_);
+  ::coded_unpacked_linear_to_bitmap(16,pdat_,plut_,pluta_,bitmap_,pixc_,ccb_flags_);
 }
 
 bool
