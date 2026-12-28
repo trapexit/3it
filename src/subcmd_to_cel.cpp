@@ -1683,7 +1683,7 @@ namespace l
   }
 
   static
-  void
+  bool
   handle_file(const fs::path       &filepath_,
               const Options::ToCEL &opts_)
   {
@@ -1692,21 +1692,24 @@ namespace l
     if(l::same_extension(filepath_,opts_))
       {
         fmt::print(" - INFO - skipping file with target extension\n");
-        return;
+        return true;
       }
 
     try
       {
         l::to_cel(filepath_,opts_);
+        return true;
       }
     catch(const std::system_error &e_)
       {
         fmt::print(" - ERROR - {} - {} ({})\n",filepath_,e_.what(),e_.code().message());
       }
-    catch(const std::runtime_error &e_)
+    catch(const std::exception &e_)
       {
         fmt::print(" - ERROR - {} - {}\n",filepath_,e_.what());
       }
+
+    return false;
   }
 
   std::vector<fs::path>
@@ -1741,11 +1744,18 @@ namespace SubCmd
   void
   to_cel(const Options::ToCEL &opts_)
   {
+    bool success = true;
     Options::PathVec filepaths;
 
     filepaths = l::get_filepaths(opts_.filepaths);
 
     for(const auto &filepath : filepaths)
-      l::handle_file(filepath,opts_);
+      {
+        if(!l::handle_file(filepath,opts_))
+          success = false;
+      }
+
+    if(!success)
+      throw fmt::exception("one or more CEL conversions failed");
   }
 }
