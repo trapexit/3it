@@ -182,8 +182,9 @@ namespace l
       case 16:
         {
           int tmp;
+          const int row_bits = (celtype_.lrform ? (w_ * celtype_.bpp * 2) : (w_ * celtype_.bpp));
 
-          tmp = ((round_up(w_ * celtype_.bpp,32) / 32) - PRE1_WOFFSET_PREFETCH);
+          tmp = ((round_up(row_bits,32) / 32) - PRE1_WOFFSET_PREFETCH);
           tmp = clamp_int_to_zero(tmp);
           ccc_.ccb_PRE1 |= (tmp << PRE1_WOFFSET10_SHIFT);
         }
