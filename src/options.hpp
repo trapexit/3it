@@ -103,6 +103,7 @@ public:
     bool        packed            = false;
     bool        write_plut        = true;
     bool        allow_lossy       = false;
+    bool        dual_pmode        = false;
     int         rotation          = 0;
     std::string find_smallest;
     std::string optimize          = "size";

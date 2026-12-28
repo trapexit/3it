@@ -114,6 +114,7 @@ namespace l
   populate_ccc(const CelType   &celtype_,
                const int        w_,
                const int        h_,
+               const uint32_t   custom_ppmpc_,
                CelControlChunk &ccc_)
   {
     ccc_.id          = CHUNK_CCB;
@@ -142,7 +143,7 @@ namespace l
     ccc_.ccb_hdx = ONE_12_20;
     ccc_.ccb_vdy = ONE_16_16;
 
-    ccc_.ccb_PPMPC = PPMP_OPAQUE;
+    ccc_.ccb_PPMPC = ((custom_ppmpc_ != 0) ? custom_ppmpc_ : PPMP_OPAQUE);
 
     ccc_.bpp(celtype_.bpp);
     if(!celtype_.coded)
@@ -264,6 +265,20 @@ namespace l
   }
 
   static
+  bool
+  has_opaque_black(const Bitmap &bitmap_)
+  {
+    for(size_t y = 0; y < bitmap_.h; ++y)
+      for(size_t x = 0; x < bitmap_.w; ++x)
+        {
+          const RGBA8888 *p = bitmap_.xy(x,y);
+          if((p->a != 0) && (RGBA8888Converter::to_rgb0555(p) == 0))
+            return true;
+        }
+    return false;
+  }
+
+  static
   uint64_t
   count_transparent_pixels(const Bitmap &bitmap_)
   {
@@ -311,7 +326,9 @@ namespace l
                         const bool allow_zero_transparency_,
                         const bool write_plut_,
                         const bool allow_lossy_,
-                        const bool prefer_speed_)
+                        const bool prefer_speed_,
+                        const bool allow_dual_pmode_,
+                        uint32_t  &custom_ppmpc_)
   {
     CelType  tmp_celtype;
     PLUT     tmp_plut;
@@ -323,6 +340,8 @@ namespace l
     uint64_t best_metric = std::numeric_limits<uint64_t>::max();
     bool     tmp_zero_transparency;
     bool     best_zero_transparency = false;
+    uint32_t tmp_ppmpc = 0;
+    uint32_t best_ppmpc = 0;
     const bool has_transparent = bitmap_.has_transparent();
     const uint64_t transparent_px = (has_transparent ? l::count_transparent_pixels(bitmap_) : 0ULL);
     const bool rgb332_lossless = convert::is_lossless_rgb332_rep8(bitmap_);
@@ -348,6 +367,7 @@ namespace l
                 tmp_celtype.lrform = false;
                 tmp_celtype.packed = packed;
                 tmp_celtype.coded  = coded;
+                tmp_ppmpc          = 0;
                 try
                   {
                     tmp_zero_transparency = convert::bitmap_to_cel(bitmap_,
@@ -356,7 +376,9 @@ namespace l
                                                                    tmp_plut,
                                                                    allow_zero_transparency_,
                                                                    prefer_speed_,
-                                                                   false);
+                                                                   &tmp_ppmpc,
+                                                                   false,
+                                                                   allow_dual_pmode_);
                   }
                 catch(...)
                   {
@@ -380,6 +402,7 @@ namespace l
                 best_bitmap  = bitmap_;
                 best_metric  = tmp_metric;
                 best_zero_transparency = tmp_zero_transparency;
+                best_ppmpc   = tmp_ppmpc;
               }
           }
       }
@@ -391,12 +414,15 @@ namespace l
                                                       best_plut,
                                                       allow_zero_transparency_,
                                                       prefer_speed_,
-                                                      true);
+                                                      &best_ppmpc,
+                                                      true,
+                                                      allow_dual_pmode_);
 
-    celtype_ = best_celtype;
-    plut_    = best_plut;
-    pdat_    = best_pdat;
-    bitmap_  = best_bitmap;
+    celtype_      = best_celtype;
+    plut_         = best_plut;
+    pdat_         = best_pdat;
+    bitmap_       = best_bitmap;
+    custom_ppmpc_ = best_ppmpc;
     return best_zero_transparency;
   }
 
@@ -409,7 +435,9 @@ namespace l
                          const bool allow_zero_transparency_,
                          const bool write_plut_,
                          const bool allow_lossy_,
-                         const bool prefer_speed_)
+                         const bool prefer_speed_,
+                         const bool allow_dual_pmode_,
+                         uint32_t  &custom_ppmpc_)
   {
     CelType  tmp_celtype;
     PLUT     tmp_plut;
@@ -421,6 +449,8 @@ namespace l
     uint64_t best_metric = std::numeric_limits<uint64_t>::max();
     bool     tmp_zero_transparency;
     bool     best_zero_transparency = false;
+    uint32_t tmp_ppmpc = 0;
+    uint32_t best_ppmpc = 0;
     const bool has_transparent = bitmap_.has_transparent();
     const uint64_t transparent_px = (has_transparent ? l::count_transparent_pixels(bitmap_) : 0ULL);
     const bool rgb332_lossless = convert::is_lossless_rgb332_rep8(bitmap_);
@@ -450,6 +480,7 @@ namespace l
                     tmp_celtype.lrform = false;
                     tmp_celtype.packed = packed;
                     tmp_celtype.coded  = coded;
+                    tmp_ppmpc          = 0;
                     try
                       {
                         tmp_zero_transparency = convert::bitmap_to_cel(bitmap_,
@@ -458,7 +489,9 @@ namespace l
                                                                        tmp_plut,
                                                                        allow_zero_transparency_,
                                                                        prefer_speed_,
-                                                                       false);
+                                                                       &tmp_ppmpc,
+                                                                       false,
+                                                                       allow_dual_pmode_);
                       }
                     catch(...)
                       {
@@ -482,6 +515,7 @@ namespace l
                     best_bitmap  = bitmap_;
                     best_metric  = tmp_metric;
                     best_zero_transparency = tmp_zero_transparency;
+                    best_ppmpc   = tmp_ppmpc;
                   }
               }
           }
@@ -494,12 +528,15 @@ namespace l
                                                       best_plut,
                                                       allow_zero_transparency_,
                                                       prefer_speed_,
-                                                      true);
+                                                      &best_ppmpc,
+                                                      true,
+                                                      allow_dual_pmode_);
 
-    celtype_ = best_celtype;
-    plut_    = best_plut;
-    pdat_    = best_pdat;
-    bitmap_  = best_bitmap;
+    celtype_      = best_celtype;
+    plut_         = best_plut;
+    pdat_         = best_pdat;
+    bitmap_       = best_bitmap;
+    custom_ppmpc_ = best_ppmpc;
     return best_zero_transparency;
   }
 
@@ -515,6 +552,8 @@ namespace l
     CelControlChunk ccc;
     fs::path filepath;
     bool zero_transparency;
+    uint32_t custom_ppmpc = 0;
+    const bool has_black = l::has_opaque_black(bitmap_);
     const bool prefer_speed = (opts_.optimize == "speed");
     const bool allow_zero_transparency =
       ((opts_.ccb_flags.bgnd != Options::Flag::SET) &&
@@ -531,7 +570,10 @@ namespace l
                                                  pdat,
                                                  plut,
                                                  allow_zero_transparency,
-                                                 prefer_speed);
+                                                 prefer_speed,
+                                                 &custom_ppmpc,
+                                                 true,
+                                                 opts_.dual_pmode);
     else if(opts_.find_smallest == "regular")
       zero_transparency = l::find_smallest_regular(bitmap_,
                                                    celtype,
@@ -540,7 +582,9 @@ namespace l
                                                    allow_zero_transparency,
                                                    opts_.write_plut,
                                                    opts_.allow_lossy,
-                                                   prefer_speed);
+                                                   prefer_speed,
+                                                   opts_.dual_pmode,
+                                                   custom_ppmpc);
     else if(opts_.find_smallest == "rotation")
       zero_transparency = l::find_smallest_rotation(bitmap_,
                                                     celtype,
@@ -549,14 +593,18 @@ namespace l
                                                     allow_zero_transparency,
                                                     opts_.write_plut,
                                                     opts_.allow_lossy,
-                                                    prefer_speed);
+                                                    prefer_speed,
+                                                    opts_.dual_pmode,
+                                                    custom_ppmpc);
     else
       throw std::runtime_error("Unknown request");
 
     if(pdat.empty())
       return;
 
-    l::populate_ccc(celtype,bitmap_.w,bitmap_.h,ccc);
+    l::populate_ccc(celtype,bitmap_.w,bitmap_.h,custom_ppmpc,ccc);
+    if((custom_ppmpc != 0) && has_black && (opts_.ccb_flags.noblk == Options::Flag::DEFAULT))
+      ccc.ccb_Flags |= CCB_NOBLK;
 
     l::modify_ccb_flags(opts_.ccb_flags,ccc);
     l::modify_pre0_flags(opts_.pre0_flags,ccc);

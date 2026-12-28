@@ -293,6 +293,11 @@ generate_to_cel_argparser(CLI::App       &app_,
     ->default_val(false)
     ->default_str("false")
     ->take_last();
+  subcmd->add_option("--dual-pmode",options_.dual_pmode)
+    ->description("Enable dual-PMODE PIXC palette expansion (6bpp 64-color & 8bpp AMV dual-DF)")
+    ->default_val(false)
+    ->default_str("false")
+    ->take_last();
   subcmd->add_option("--optimize",options_.optimize)
     ->description("Optimization target: size or speed")
     ->default_val("size")

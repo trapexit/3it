@@ -71,7 +71,9 @@ namespace convert
                      PLUT          &plut,
                      bool           allow_zero_transparency = true,
                      bool           prefer_speed            = false,
-                     bool           optimize_slack          = true);
+                     u32           *custom_ppmpc            = nullptr,
+                     bool           optimize_slack          = true,
+                     bool           allow_dual_pmode        = false);
 
   bool bitmap_to_uncoded_unpacked_lrform_16bpp(const Bitmap &bitmap,
                                                ByteVec      &pdat,
@@ -110,11 +112,15 @@ namespace convert
   bool bitmap_to_coded_unpacked_linear_6bpp(const Bitmap &bitmap,
                                             ByteVec      &pdat,
                                             PLUT         &plut,
-                                            bool          allow_zero_transparency = false);
+                                            bool          allow_zero_transparency = false,
+                                            u32          *custom_ppmpc            = nullptr,
+                                            bool          allow_dual_pmode        = false);
   bool bitmap_to_coded_unpacked_linear_8bpp(const Bitmap &bitmap,
                                             ByteVec      &pdat,
                                             PLUT         &plut,
-                                            bool          allow_zero_transparency = false);
+                                            bool          allow_zero_transparency = false,
+                                            u32          *custom_ppmpc            = nullptr,
+                                            bool          allow_dual_pmode        = false);
   bool bitmap_to_coded_unpacked_linear_16bpp(const Bitmap &bitmap,
                                              ByteVec      &pdat,
                                              PLUT         &plut,
@@ -143,13 +149,17 @@ namespace convert
                                           PLUT         &plut,
                                           bool          allow_zero_transparency = true,
                                           bool          prefer_speed            = false,
-                                          bool          optimize_slack          = true);
+                                          u32          *custom_ppmpc            = nullptr,
+                                          bool          optimize_slack          = true,
+                                          bool          allow_dual_pmode        = false);
   bool bitmap_to_coded_packed_linear_8bpp(const Bitmap &bitmap,
                                           ByteVec      &pdat,
                                           PLUT         &plut,
                                           bool          allow_zero_transparency = true,
                                           bool          prefer_speed            = false,
-                                          bool          optimize_slack          = true);
+                                          u32          *custom_ppmpc            = nullptr,
+                                          bool          optimize_slack          = true,
+                                          bool          allow_dual_pmode        = false);
   bool bitmap_to_coded_packed_linear_16bpp(const Bitmap &bitmap,
                                            ByteVec      &pdat,
                                            PLUT         &plut,
@@ -188,11 +198,15 @@ namespace convert
   void coded_packed_linear_6bpp_to_bitmap(cPDAT       pdat,
                                           const PLUT &plut,
                                           const u8    pluta,
-                                          Bitmap     &bitmap);
+                                          Bitmap     &bitmap,
+                                          const u32   pixc      = 0x1F001F00,
+                                          const u32   ccb_flags = 0);
   void coded_packed_linear_8bpp_to_bitmap(cPDAT       pdat,
                                           const PLUT &plut,
-                                          const u32   pdv,
-                                          Bitmap     &bitmap);
+                                          const u32   pdv0,
+                                          Bitmap     &bitmap,
+                                          const u32   pdv1      = 0xFFFFFFFFu,
+                                          const u32   ccb_flags = 0);
   void coded_packed_linear_16bpp_to_bitmap(cPDAT       pdat,
                                            const PLUT &plut,
                                            const u8    pluta,
@@ -213,11 +227,15 @@ namespace convert
   void coded_unpacked_linear_6bpp_to_bitmap(cPDAT       pdat,
                                             const PLUT &plut,
                                             const u8    pluta,
-                                            Bitmap     &bitmap);
+                                            Bitmap     &bitmap,
+                                            const u32   pixc      = 0x1F001F00,
+                                            const u32   ccb_flags = 0);
   void coded_unpacked_linear_8bpp_to_bitmap(cPDAT       pdat,
                                             const PLUT &plut,
-                                            const u32   pdv,
-                                            Bitmap     &bitmap);
+                                            const u32   pdv0,
+                                            Bitmap     &bitmap,
+                                            const u32   pdv1      = 0xFFFFFFFFu,
+                                            const u32   ccb_flags = 0);
   void coded_unpacked_linear_16bpp_to_bitmap(cPDAT       pdat,
                                              const PLUT &plut,
                                              const u8    pluta,
