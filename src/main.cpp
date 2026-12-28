@@ -324,6 +324,26 @@ generate_to_cel_argparser(CLI::App       &app_,
     ->default_val(false)
     ->default_str("false")
     ->take_last();
+  subcmd->add_option("--collapse-runs",options_.collapse_runs)
+    ->description("Collapse repeated row/column bands (3-slice/9-slice) into linked CCBs")
+    ->default_val(false)
+    ->default_str("false")
+    ->take_last();
+  subcmd->add_option("--split-sparse",options_.split_sparse)
+    ->description("Split sparse/hollow images into linked 2D multi-CCB pieces when better")
+    ->default_val(false)
+    ->default_str("false")
+    ->take_last();
+  subcmd->add_option("--split-bands",options_.split_bands)
+    ->description("Split mixed-complexity images into horizontal bands with per-band BPP/PLUT")
+    ->default_val(false)
+    ->default_str("false")
+    ->take_last();
+  subcmd->add_option("--pack-pluts",options_.pack_pluts)
+    ->description("Pack small linked-CCB palettes into shared PLUT slots via CCB_PLUTA")
+    ->default_val(false)
+    ->default_str("false")
+    ->take_last();
   generate_ccb_flag_argparser(subcmd,options_.ccb_flags);
   generate_pre0_flag_argparser(subcmd,options_.pre0_flags);
   subcmd->footer("Output Path Template Values:\n"

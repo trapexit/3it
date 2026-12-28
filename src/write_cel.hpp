@@ -22,13 +22,28 @@
 #include "plut.hpp"
 
 #include <filesystem>
+#include <vector>
 
 
 namespace WriteFile
 {
+  struct CelEntry
+  {
+    CelControlChunk ccc;
+    ByteVec         pdat;
+    PLUT            plut;
+    int             rotation       = 0;
+    uint64_t        transparent_px = 0;
+    uint64_t        rendered_px    = 0;
+  };
+
   void
   cel(const std::filesystem::path &path,
       const CelControlChunk       &ccc,
       const ByteVec               &pdat,
       const PLUT                  &plut);
+
+  void
+  cels(const std::filesystem::path &path,
+       const std::vector<CelEntry> &entries);
 }

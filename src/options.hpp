@@ -107,7 +107,11 @@ public:
     bool        auto_transform    = false;
     bool        trim              = false;
     bool        collapse_scale    = false;
+    bool        collapse_runs     = false;
+    bool        split_sparse      = false;
+    bool        split_bands       = false;
     bool        dual_pmode        = false;
+    bool        pack_pluts        = false;
     int         rotation          = 0;
     std::string find_smallest;
     std::string optimize          = "size";
