@@ -43,7 +43,6 @@
 
 #include "fmt.hpp"
 
-#include <algorithm>
 #include <bitset>
 #include <cstddef>
 #include <optional>
@@ -103,27 +102,21 @@ u32
 count_rgb0555_colors(const Bitmap &bitmap_)
 {
   std::bitset<32768> seen;
-  u32 colors = 0;
 
-  for(size_t y = 0; y < bitmap_.h; ++y)
+  for(size_t y = 0; y < bitmap_.h; y++)
     {
-      for(size_t x = 0; x < bitmap_.w; ++x)
+      for(size_t x = 0; x < bitmap_.w; x++)
         {
-          const RGBA8888 *p = bitmap_.xy(x,y);
+          const RGBA8888 *c = bitmap_.xy(x,y);
 
-          if(p->a == 0)
+          if(c->a == 0)
             continue;
 
-          const u16 rgb = (RGBA8888Converter::to_rgb0555(p) & 0x7FFF);
-          if(!seen.test(rgb))
-            {
-              seen.set(rgb);
-              ++colors;
-            }
+          seen.set(RGBA8888Converter::to_rgb0555(c) & 0x7FFF);
         }
     }
 
-  return colors;
+  return static_cast<u32>(seen.count());
 }
 
 static
@@ -511,17 +504,150 @@ convert::to_bitmap(const fs::path &filepath_,
     }
 }
 
+static
+bool
+can_use_unpacked_zero_transparency(const Bitmap            &bitmap_,
+                                   const RGBA8888Converter &pc_,
+                                   const size_t             height_)
+{
+  bool has_transparency = false;
+
+  for(size_t y = 0; y < height_; ++y)
+    {
+      for(size_t x = 0; x < bitmap_.w; ++x)
+        {
+          const RGBA8888 *pixel = bitmap_.xy(x,y);
+
+          if(pixel->a == 0)
+            has_transparency = true;
+          else if(pc_.convert(pixel) == 0)
+            return false;
+        }
+    }
+
+  return has_transparency;
+}
+
+static
+bool
+can_use_unpacked_zero_transparency(const Bitmap            &bitmap_,
+                                   const RGBA8888Converter &pc_)
+{
+  return ::can_use_unpacked_zero_transparency(bitmap_,pc_,bitmap_.h);
+}
+
+static
 void
+load_or_build_plut(const Bitmap &bitmap_,
+                   const int     bpp_,
+                   PLUT         &plut_)
+{
+  if(bitmap_.has("external-palette"))
+    {
+      u32 filetype;
+      ByteVec data;
+      fs::path filepath;
+      std::optional<PLUT> plut;
+
+      filepath = bitmap_.get("external-palette");
+
+      ReadFile::read(filepath,data);
+      filetype = IdentifyFile::identify(data);
+      if(!IdentifyFile::chunked_type(filetype))
+        throw fmt::exception("'{}' does not appear to be a 3DO formated file",filepath);
+
+      plut = ::get_cel_file_plut(data);
+      if(plut)
+        plut_ = plut.value();
+      else
+        throw fmt::exception("No CEL PLUT found in '{}'",filepath);
+    }
+  else
+    {
+      ::check_coded_colors(bitmap_,bpp_);
+      plut_.build(bitmap_);
+    }
+}
+
+static
+u16
+rep8_pdc0_to_rgb0555(const u8 rgb332_)
+{
+  const u16 r3 = ((rgb332_ >> 5) & 0x7);
+  const u16 g3 = ((rgb332_ >> 2) & 0x7);
+  const u16 b2 = ((rgb332_ >> 0) & 0x3);
+  const u16 r5 = ((r3 << 2) | (r3 >> 1));
+  const u16 g5 = ((g3 << 2) | (g3 >> 1));
+  const u16 b5 = ((b2 << 3) | (b2 << 1) | (b2 & 1));
+
+  return static_cast<u16>((r5 << 10) | (g5 << 5) | b5);
+}
+
+bool
+convert::is_lossless_rgb332_rep8(const Bitmap &bitmap_)
+{
+  for(size_t y = 0; y < bitmap_.h; ++y)
+    {
+      for(size_t x = 0; x < bitmap_.w; ++x)
+        {
+          const RGBA8888 *p = bitmap_.xy(x,y);
+
+          if(p->a == 0)
+            continue;
+
+          const u16 c = RGBA8888Converter::to_rgb0555(p);
+          const u8 c8 = RGBA8888Converter::to_rgb332(p);
+
+          if(::rep8_pdc0_to_rgb0555(c8) != c)
+            return false;
+        }
+    }
+
+  return true;
+}
+
+static
+bool
+reserve_zero_plut_entry(const int bpp_,
+                        PLUT     &plut_)
+{
+  for(size_t i = 0; i < plut_.size(); ++i)
+    {
+      if(plut_[i] == 0)
+        {
+          if(i != 0)
+            {
+              plut_.erase(plut_.begin() + i);
+              plut_.insert(plut_.begin(),0);
+            }
+
+          return true;
+        }
+    }
+
+  if(plut_.size() >= static_cast<size_t>(::coded_colors(bpp_)))
+    return false;
+
+  plut_.insert(plut_.begin(),0);
+  return true;
+}
+
+bool
 convert::bitmap_to_uncoded_unpacked_linear_8bpp(const Bitmap &bitmap_,
-                                                ByteVec      &pdat_)
+                                                ByteVec      &pdat_,
+                                                const bool    allow_zero_transparency_)
 {
   u8 rgb;
   const size_t w = bitmap_.w;
   const size_t h = bitmap_.h;
+  const RGBA8888Converter pc(BPP_8);
+  const bool use_zero =
+    (allow_zero_transparency_ && ::can_use_unpacked_zero_transparency(bitmap_,pc));
   VecRW pdat;
 
+  pdat_.clear();
   // Approximate. VecRW will manage the size as needed.
-  pdat_.reserve(w * h * sizeof(u8));
+  pdat_.reserve(std::max<size_t>(w * sizeof(u8),2 * BYTES_PER_WORD) * h);
   pdat.reset(&pdat_);
 
   for(size_t y = 0; y < h; y++)
@@ -532,8 +658,7 @@ convert::bitmap_to_uncoded_unpacked_linear_8bpp(const Bitmap &bitmap_,
         {
           const RGBA8888 *p = bitmap_.xy(x,y);
 
-          rgb = RGBA8888Converter::to_rgb332(p);
-
+          rgb = ((use_zero && (p->a == 0)) ? 0 : RGBA8888Converter::to_rgb332(p));
 
           pdat.u8(rgb);
         }
@@ -542,30 +667,37 @@ convert::bitmap_to_uncoded_unpacked_linear_8bpp(const Bitmap &bitmap_,
       while((pdat_.size() - row_start) < (2 * BYTES_PER_WORD))
         pdat.u8(0);
     }
+
+  return use_zero;
 }
 
-void
+bool
 convert::bitmap_to_uncoded_unpacked_linear_16bpp(const Bitmap &bitmap_,
-                                                 ByteVec      &pdat_)
+                                                 ByteVec      &pdat_,
+                                                 const bool    allow_zero_transparency_)
 {
   u16 rgb;
-  int w = bitmap_.w;
-  int h = bitmap_.h;
+  const size_t w = bitmap_.w;
+  const size_t h = bitmap_.h;
+  const RGBA8888Converter pc(BPP_16);
+  const bool use_zero =
+    (allow_zero_transparency_ && ::can_use_unpacked_zero_transparency(bitmap_,pc));
   VecRW pdat;
 
+  pdat_.clear();
   // Approximate. VecRW will manage the size as needed.
-  pdat_.reserve(w * h * sizeof(u16));
+  pdat_.reserve(std::max<size_t>(w * sizeof(u16),2 * BYTES_PER_WORD) * h);
   pdat.reset(&pdat_);
 
-  for(int y = 0; y < h; y++)
+  for(size_t y = 0; y < h; y++)
     {
       const size_t row_start = pdat_.size();
 
-      for(int x = 0; x < w; x++)
+      for(size_t x = 0; x < w; x++)
         {
           const RGBA8888 *p = bitmap_.xy(x,y);
 
-          rgb = RGBA8888Converter::to_rgb0555(p);
+          rgb = ((use_zero && (p->a == 0)) ? 0 : RGBA8888Converter::to_rgb0555(p));
 
           pdat.u16be(rgb);
         }
@@ -574,40 +706,50 @@ convert::bitmap_to_uncoded_unpacked_linear_16bpp(const Bitmap &bitmap_,
       while((pdat_.size() - row_start) < (2 * BYTES_PER_WORD))
         pdat.u8(0);
     }
+
+  return use_zero;
 }
 
-void
+bool
 convert::bitmap_to_uncoded_unpacked_lrform_16bpp(const Bitmap &bitmap_,
-                                                 ByteVec      &pdat_)
+                                                 ByteVec      &pdat_,
+                                                 const bool    allow_zero_transparency_)
 {
-  int w;
-  int h;
+  size_t w;
+  size_t h;
   VecRW pdat;
   u16 rgb;
+  const RGBA8888Converter pc(BPP_16);
 
   // LRForm height must be an even number of rows so truncate if odd.
   w = bitmap_.w;
-  h = (bitmap_.h & ~0x1);
+  h = (bitmap_.h & ~static_cast<size_t>(0x1));
 
+  const bool use_zero =
+    (allow_zero_transparency_ && ::can_use_unpacked_zero_transparency(bitmap_,pc,h));
+
+  pdat_.clear();
   // Approximate. VecRW will manage the size as needed.
   pdat_.reserve(w * h * sizeof(u16));
   pdat.reset(&pdat_);
 
-  for(int y = 0; y < h; y += 2)
+  for(size_t y = 0; y < h; y += 2)
     {
-      for(int x = 0; x < w; x++)
+      for(size_t x = 0; x < w; x++)
         {
           const RGBA8888 *lp = bitmap_.xy(x,y+0);
-          rgb = RGBA8888Converter::to_rgb0555(lp);
+          rgb = ((use_zero && (lp->a == 0)) ? 0 : RGBA8888Converter::to_rgb0555(lp));
           pdat.u16be(rgb);
 
           const RGBA8888 *rp = bitmap_.xy(x,y+1);
-          rgb = RGBA8888Converter::to_rgb0555(rp);
+          rgb = ((use_zero && (rp->a == 0)) ? 0 : RGBA8888Converter::to_rgb0555(rp));
           pdat.u16be(rgb);
         }
 
       pdat.skip_to_4byte_boundary();
     }
+
+  return use_zero;
 }
 
 bool
@@ -631,43 +773,40 @@ convert::bitmap_to_uncoded_packed_linear_16bpp(const Bitmap &bitmap_,
 }
 
 static
-void
-bitmap_to_coded_unpacked_linear_Xbpp(const Bitmap  &bitmap_,
-                                     const u8  bpp_,
-                                     ByteVec       &pdat_,
-                                     PLUT          &plut_)
+bool
+bitmap_to_coded_unpacked_linear_Xbpp(const Bitmap &bitmap_,
+                                     const u8      bpp_,
+                                     ByteVec      &pdat_,
+                                     PLUT         &plut_,
+                                     const bool    allow_zero_transparency_)
 {
   BitStreamWriter bs;
+  bool use_zero = false;
 
-  ::check_coded_colors(bitmap_,bpp_);
+  ::load_or_build_plut(bitmap_,bpp_,plut_);
+
+  if(allow_zero_transparency_ && bitmap_.has_transparent())
+    {
+      PLUT zero_plut = plut_;
+      const bool can_try =
+        (bitmap_.has("external-palette") ?
+         (!zero_plut.empty() && (zero_plut[0] == 0)) :
+         ::reserve_zero_plut_entry(bpp_,zero_plut));
+
+      if(can_try)
+        {
+          RGBA8888Converter zero_pc(bpp_,zero_plut);
+
+          if(::can_use_unpacked_zero_transparency(bitmap_,zero_pc))
+            {
+              plut_ = std::move(zero_plut);
+              use_zero = true;
+            }
+        }
+    }
 
   resize_pdat(bitmap_.w,bitmap_.h,bpp_,pdat_);
   bs.reset(pdat_);
-
-  if(bitmap_.has("external-palette"))
-    {
-      u32 filetype;
-      ByteVec data;
-      fs::path filepath;
-      std::optional<PLUT> plut;
-
-      filepath = bitmap_.get("external-palette");
-
-      ReadFile::read(filepath,data);
-      filetype = IdentifyFile::identify(data);
-      if(!IdentifyFile::chunked_type(filetype))
-        throw fmt::exception("'{}' does not appear to be a 3DO formated file",filepath);
-
-      plut = ::get_cel_file_plut(data);
-      if(plut)
-        plut_ = plut.value();
-      else
-        throw fmt::exception("No CEL PLUT found in '{}'",filepath);
-    }
-  else
-    {
-      plut_.build(bitmap_);
-    }
 
   for(size_t y = 0; y < bitmap_.h; y++)
     {
@@ -679,8 +818,15 @@ bitmap_to_coded_unpacked_linear_Xbpp(const Bitmap  &bitmap_,
           u16 color;
           const RGBA8888 *p = bitmap_.xy(x,y);
 
-          color = RGBA8888Converter::to_rgb0555(p);
-          color = plut_.lookup(color);
+          if(use_zero && (p->a == 0))
+            {
+              color = 0;
+            }
+          else
+            {
+              color = RGBA8888Converter::to_rgb0555(p);
+              color = plut_.lookup(color);
+            }
 
           bs.write(bpp_,color);
         }
@@ -693,80 +839,62 @@ bitmap_to_coded_unpacked_linear_Xbpp(const Bitmap  &bitmap_,
       if((bs.tell() - start) < (2 * BITS_PER_WORD))
         bs.write(((2 * BITS_PER_WORD) - (bs.tell() - start)),0);
     }
+
+  return use_zero;
 }
 
-void
+bool
 convert::bitmap_to_coded_unpacked_linear_1bpp(const Bitmap &bitmap_,
                                               ByteVec      &pdat_,
-                                              PLUT         &plut_)
+                                              PLUT         &plut_,
+                                              const bool    allow_zero_transparency_)
 {
-  ::bitmap_to_coded_unpacked_linear_Xbpp(bitmap_,BPP_1,pdat_,plut_);
+  return ::bitmap_to_coded_unpacked_linear_Xbpp(bitmap_,BPP_1,pdat_,plut_,allow_zero_transparency_);
 }
 
-void
+bool
 convert::bitmap_to_coded_unpacked_linear_2bpp(const Bitmap &bitmap_,
                                               ByteVec      &pdat_,
-                                              PLUT         &plut_)
+                                              PLUT         &plut_,
+                                              const bool    allow_zero_transparency_)
 {
-  ::bitmap_to_coded_unpacked_linear_Xbpp(bitmap_,BPP_2,pdat_,plut_);
+  return ::bitmap_to_coded_unpacked_linear_Xbpp(bitmap_,BPP_2,pdat_,plut_,allow_zero_transparency_);
 }
 
-void
+bool
 convert::bitmap_to_coded_unpacked_linear_4bpp(const Bitmap &bitmap_,
                                               ByteVec      &pdat_,
-                                              PLUT         &plut_)
+                                              PLUT         &plut_,
+                                              const bool    allow_zero_transparency_)
 {
-  ::bitmap_to_coded_unpacked_linear_Xbpp(bitmap_,BPP_4,pdat_,plut_);
+  return ::bitmap_to_coded_unpacked_linear_Xbpp(bitmap_,BPP_4,pdat_,plut_,allow_zero_transparency_);
 }
 
-void
+bool
 convert::bitmap_to_coded_unpacked_linear_6bpp(const Bitmap &bitmap_,
                                               ByteVec      &pdat_,
-                                              PLUT         &plut_)
+                                              PLUT         &plut_,
+                                              const bool    allow_zero_transparency_)
 {
-  ::bitmap_to_coded_unpacked_linear_Xbpp(bitmap_,BPP_6,pdat_,plut_);
+  return ::bitmap_to_coded_unpacked_linear_Xbpp(bitmap_,BPP_6,pdat_,plut_,allow_zero_transparency_);
 }
 
-void
+bool
 convert::bitmap_to_coded_unpacked_linear_8bpp(const Bitmap &bitmap_,
                                               ByteVec      &pdat_,
-                                              PLUT         &plut_)
+                                              PLUT         &plut_,
+                                              const bool    allow_zero_transparency_)
 {
-  ::bitmap_to_coded_unpacked_linear_Xbpp(bitmap_,BPP_8,pdat_,plut_);
+  return ::bitmap_to_coded_unpacked_linear_Xbpp(bitmap_,BPP_8,pdat_,plut_,allow_zero_transparency_);
 }
 
-void
+bool
 convert::bitmap_to_coded_unpacked_linear_16bpp(const Bitmap &bitmap_,
                                                ByteVec      &pdat_,
-                                               PLUT         &plut_)
+                                               PLUT         &plut_,
+                                               const bool    allow_zero_transparency_)
 {
-  ::bitmap_to_coded_unpacked_linear_Xbpp(bitmap_,BPP_16,pdat_,plut_);
-}
-
-static
-bool
-reserve_zero_plut_entry(const int bpp_,
-                        PLUT     &plut_)
-{
-  for(size_t i = 0; i < plut_.size(); ++i)
-    {
-      if(plut_[i] == 0)
-        {
-          if(i != 0)
-            {
-              plut_.erase(plut_.begin() + i);
-              plut_.insert(plut_.begin(),0);
-            }
-
-          return true;
-        }
-    }
-
-  if(plut_.size() >= plut_.min_size(bpp_))
-    return false;
-
-  plut_.insert(plut_.begin(),0);
-  return true;
+  return ::bitmap_to_coded_unpacked_linear_Xbpp(bitmap_,BPP_16,pdat_,plut_,allow_zero_transparency_);
 }
 
 static
@@ -777,50 +905,34 @@ bitmap_to_coded_packed_linear_Xbpp(const Bitmap &bitmap_,
                                    PLUT         &plut_,
                                    const bool    allow_zero_transparency_)
 {
-  ::check_coded_colors(bitmap_,bpp_);
+  ::load_or_build_plut(bitmap_,bpp_,plut_);
 
-  if(bitmap_.has("external-palette"))
+  RGBA8888Converter regular_pc(bpp_,plut_);
+  CelPacker::pack(bitmap_,regular_pc,pdat_,false);
+
+  if(allow_zero_transparency_ && (bpp_ < BPP_16))
     {
-      u32 filetype;
-      ByteVec data;
-      fs::path filepath;
-      std::optional<PLUT> plut;
+      PLUT zero_plut = plut_;
+      const bool can_try =
+        (bitmap_.has("external-palette") ?
+         (!zero_plut.empty() && (zero_plut[0] == 0)) :
+         ::reserve_zero_plut_entry(bpp_,zero_plut));
 
-      filepath = bitmap_.get("external-palette");
-
-      ReadFile::read(filepath,data);
-      filetype = IdentifyFile::identify(data);
-      if(!IdentifyFile::chunked_type(filetype))
-        throw fmt::exception("'{}' does not appear to be a 3DO formated file",filepath);
-
-      plut = ::get_cel_file_plut(data);
-      if(plut)
-        plut_ = plut.value();
-      else
-        throw fmt::exception("No CEL PLUT found in '{}'",filepath);
-    }
-  else
-    {
-      plut_.build(bitmap_);
-    }
-
-  if(allow_zero_transparency_ && !bitmap_.has("external-palette"))
-    {
-      const PLUT regular_plut = plut_;
-
-      if(::reserve_zero_plut_entry(bpp_,plut_))
+      if(can_try)
         {
-          RGBA8888Converter pc(bpp_,plut_);
+          ByteVec zero_pdat;
+          RGBA8888Converter zero_pc(bpp_,zero_plut);
 
-          if(CelPacker::pack(bitmap_,pc,pdat_,true))
-            return true;
+          if(CelPacker::pack_zero_transparency(bitmap_,zero_pc,zero_pdat) &&
+             (zero_pdat.size() < pdat_.size()))
+            {
+              plut_ = std::move(zero_plut);
+              pdat_ = std::move(zero_pdat);
+              return true;
+            }
         }
-
-      plut_ = regular_plut;
     }
 
-  RGBA8888Converter pc(bpp_,plut_);
-  CelPacker::pack(bitmap_,pc,pdat_,false);
   return false;
 }
 
@@ -1335,15 +1447,12 @@ convert::bitmap_to_cel(const Bitmap  &bitmap_,
   switch(celtype_.switchable)
     {
     case (UNCODED|UNPACKED|LRFORM|BPP_16):
-      convert::bitmap_to_uncoded_unpacked_lrform_16bpp(bitmap_,pdat_);
-      return false;
+      return convert::bitmap_to_uncoded_unpacked_lrform_16bpp(bitmap_,pdat_,allow_zero_transparency_);
 
     case (UNCODED|UNPACKED|LINEAR|BPP_8):
-      convert::bitmap_to_uncoded_unpacked_linear_8bpp(bitmap_,pdat_);
-      return false;
+      return convert::bitmap_to_uncoded_unpacked_linear_8bpp(bitmap_,pdat_,allow_zero_transparency_);
     case (UNCODED|UNPACKED|LINEAR|BPP_16):
-      convert::bitmap_to_uncoded_unpacked_linear_16bpp(bitmap_,pdat_);
-      return false;
+      return convert::bitmap_to_uncoded_unpacked_linear_16bpp(bitmap_,pdat_,allow_zero_transparency_);
 
     case (UNCODED|PACKED|LINEAR|BPP_8):
       return convert::bitmap_to_uncoded_packed_linear_8bpp(bitmap_,pdat_,allow_zero_transparency_);
@@ -1351,23 +1460,17 @@ convert::bitmap_to_cel(const Bitmap  &bitmap_,
       return convert::bitmap_to_uncoded_packed_linear_16bpp(bitmap_,pdat_,allow_zero_transparency_);
 
     case (CODED|UNPACKED|LINEAR|BPP_1):
-      convert::bitmap_to_coded_unpacked_linear_1bpp(bitmap_,pdat_,plut_);
-      return false;
+      return convert::bitmap_to_coded_unpacked_linear_1bpp(bitmap_,pdat_,plut_,allow_zero_transparency_);
     case (CODED|UNPACKED|LINEAR|BPP_2):
-      convert::bitmap_to_coded_unpacked_linear_2bpp(bitmap_,pdat_,plut_);
-      return false;
+      return convert::bitmap_to_coded_unpacked_linear_2bpp(bitmap_,pdat_,plut_,allow_zero_transparency_);
     case (CODED|UNPACKED|LINEAR|BPP_4):
-      convert::bitmap_to_coded_unpacked_linear_4bpp(bitmap_,pdat_,plut_);
-      return false;
+      return convert::bitmap_to_coded_unpacked_linear_4bpp(bitmap_,pdat_,plut_,allow_zero_transparency_);
     case (CODED|UNPACKED|LINEAR|BPP_6):
-      convert::bitmap_to_coded_unpacked_linear_6bpp(bitmap_,pdat_,plut_);
-      return false;
+      return convert::bitmap_to_coded_unpacked_linear_6bpp(bitmap_,pdat_,plut_,allow_zero_transparency_);
     case (CODED|UNPACKED|LINEAR|BPP_8):
-      convert::bitmap_to_coded_unpacked_linear_8bpp(bitmap_,pdat_,plut_);
-      return false;
+      return convert::bitmap_to_coded_unpacked_linear_8bpp(bitmap_,pdat_,plut_,allow_zero_transparency_);
     case (CODED|UNPACKED|LINEAR|BPP_16):
-      convert::bitmap_to_coded_unpacked_linear_16bpp(bitmap_,pdat_,plut_);
-      return false;
+      return convert::bitmap_to_coded_unpacked_linear_16bpp(bitmap_,pdat_,plut_,allow_zero_transparency_);
 
     case (CODED|PACKED|LINEAR|BPP_1):
       return convert::bitmap_to_coded_packed_linear_1bpp(bitmap_,pdat_,plut_,allow_zero_transparency_);

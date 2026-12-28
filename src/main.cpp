@@ -288,6 +288,11 @@ generate_to_cel_argparser(CLI::App       &app_,
     ->excludes("--bpp")
     ->excludes("--rotation")
     ->take_last();
+  subcmd->add_option("--allow-lossy",options_.allow_lossy)
+    ->description("Allow lossy RGB332 uncoded 8bpp in --find-smallest")
+    ->default_val(false)
+    ->default_str("false")
+    ->take_last();
   generate_ccb_flag_argparser(subcmd,options_.ccb_flags);
   generate_pre0_flag_argparser(subcmd,options_.pre0_flags);
   subcmd->footer("Output Path Template Values:\n"
