@@ -143,6 +143,9 @@ convert::banner_to_bitmap(cspan<u8>       data_,
   VideoImage vi;
   ByteReader br;
 
+  if(data_.size() < sizeof(VideoImage))
+    throw fmt::exception("banner file is truncated: {} bytes",data_.size());
+
   br.reset(data_)
     .readbe(vi.vi_Version)
     .read(vi.vi_Pattern,sizeof(vi.vi_Pattern))
@@ -154,6 +157,9 @@ convert::banner_to_bitmap(cspan<u8>       data_,
     .readbe(vi.vi_Reserved1)
     .readbe(vi.vi_Reserved2)
     .readbe(vi.vi_Reserved3);
+
+  if((vi.vi_Width == 0) || (vi.vi_Height == 0) || (vi.vi_Height & 1))
+    throw fmt::exception("invalid banner dimensions: {}x{}",vi.vi_Width,vi.vi_Height);
 
   switch(vi.vi_Depth)
     {
@@ -190,6 +196,9 @@ to_bitmap(CelControlChunk &ccc_,
           const PLUT      &plut_,
           Bitmap          &b_)
 {
+  if((ccc_.ccb_Width <= 0) || (ccc_.ccb_Height <= 0))
+    throw fmt::exception("invalid CEL dimensions: {}x{}",ccc_.ccb_Width,ccc_.ccb_Height);
+
   const u16 ppmpc_p0 = static_cast<u16>(ccc_.ccb_PPMPC & 0xFFFF);
   const u16 ppmpc_p1 = static_cast<u16>((ccc_.ccb_PPMPC >> 16) & 0xFFFF);
   const u32 amv_pdv0 = (((ppmpc_p0 & PPMPC_MS_MASK) == PPMPC_MS_PIN) ? ::pixc_half_pdv(ppmpc_p0) : 0u);
@@ -539,6 +548,9 @@ convert::cel_to_bitmap(cspan<u8>       data_,
               ::emit_ccb_piece(ccc,pdat,plut,chain,bitmaps_);
 
             offset = (ccc.ccbpre() ? 0 : (ccc.packed() ? 4 : 8));
+            if(chunk.data_size() < offset)
+              throw fmt::exception("PDAT chunk too small for preamble: {} < {}",
+                                   chunk.data_size(),offset);
 
             pdat = cPDAT(chunk.data(),chunk.data_size()-offset,offset);
           }
@@ -1748,6 +1760,10 @@ convert::uncoded_unpacked_lrform_16bpp_to_bitmap(cPDAT   pdat_,
   u8 hb,lb;
   PixelWriter pwl;
   PixelWriter pwr;
+
+  const size_t required = (bitmap_.w * bitmap_.h * sizeof(u16));
+  if(pdat_.size() < required)
+    throw fmt::exception("LRFORM PDAT is truncated: {} < {}",pdat_.size(),required);
 
   i = 0;
   pwl.reset(bitmap_);
