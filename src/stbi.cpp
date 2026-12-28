@@ -16,34 +16,39 @@
   OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 */
 
+#include "fmt.hpp"
 #include "pdat.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 
 static
 void*
-stbi_malloc(uint32_t sz_)
+stbi_malloc(size_t sz_)
 {
-  return new char[sz_];
+  return new uint8_t[sz_];
 }
 
 static
 void*
-stbi_realloc(void     *p_,
-             uint32_t  oldsz_,
-             uint32_t  newsz_)
+stbi_realloc(void   *p_,
+             size_t  oldsz_,
+             size_t  newsz_)
 {
-  void *np;
+  uint8_t *np;
+
+  if(p_ == nullptr)
+    return new uint8_t[newsz_];
 
   if(newsz_ <= oldsz_)
     return p_;
 
-  np = new char[newsz_];
+  np = new uint8_t[newsz_];
+  if(oldsz_ > 0)
+    memcpy(np,p_,oldsz_);
 
-  memcpy(np,p_,oldsz_);
-
-  delete[] (char*)p_;
+  delete[] static_cast<uint8_t*>(p_);
 
   return np;
 }
@@ -52,7 +57,7 @@ static
 void
 stbi_delete(void *p_)
 {
-  delete[] (char*)p_;
+  delete[] static_cast<uint8_t*>(p_);
 }
 
 #define STBI_MALLOC(sz) (stbi_malloc(sz))
@@ -76,8 +81,13 @@ stbi_load(const fs::path &filepath_,
   uint8_t *d;
 
   d = stbi_load(filepath_.string().c_str(),&w,&h,&n,4);
-  if(!d)
-    return;
+  if(!d || (w <= 0) || (h <= 0))
+    {
+      stbi_delete(d);
+      throw fmt::exception("failed to decode image '{}': {}",
+                           filepath_,
+                           (stbi_failure_reason() ? stbi_failure_reason() : "unknown error"));
+    }
 
   b_.d.reset(d);
   b_.w = (uint64_t)w;
@@ -92,8 +102,12 @@ stbi_load(cPDAT   data_,
   uint8_t *d;
 
   d = stbi_load_from_memory(data_.data(),data_.size(),&w,&h,&n,4);
-  if(!d)
-    return;
+  if(!d || (w <= 0) || (h <= 0))
+    {
+      stbi_delete(d);
+      throw fmt::exception("failed to decode image: {}",
+                           (stbi_failure_reason() ? stbi_failure_reason() : "unknown error"));
+    }
 
   b_.d.reset(d);
   b_.w = (uint64_t)w;
@@ -127,48 +141,60 @@ stbi_identify(cPDAT data_)
   const uint8_t *buf     = data_.data();
   const size_t   buf_len = data_.size();
 
+  if(buf_len == 0)
+    return STBI_FILE_TYPE_UNKNOWN;
+
   stbi__start_mem(&s,buf,buf_len);
 #ifndef STBI_NO_JPEG
+  stbi__rewind(&s);
   if(stbi__jpeg_info(&s,&x,&y,&comp))
     return STBI_FILE_TYPE_JPG;
 #endif
 
 #ifndef STBI_NO_PNG
+  stbi__rewind(&s);
   if(stbi__png_info(&s,&x,&y,&comp))
     return STBI_FILE_TYPE_PNG;
 #endif
 
 #ifndef STBI_NO_GIF
+  stbi__rewind(&s);
   if(stbi__gif_info(&s,&x,&y,&comp))
     return STBI_FILE_TYPE_GIF;
 #endif
 
 #ifndef STBI_NO_BMP
+  stbi__rewind(&s);
   if(stbi__bmp_info(&s,&x,&y,&comp))
     return STBI_FILE_TYPE_BMP;
 #endif
 
 #ifndef STBI_NO_PSD
+  stbi__rewind(&s);
   if(stbi__psd_info(&s,&x,&y,&comp))
     return STBI_FILE_TYPE_PSD;
 #endif
 
 #ifndef STBI_NO_PIC
+  stbi__rewind(&s);
   if(stbi__pic_info(&s,&x,&y,&comp))
     return STBI_FILE_TYPE_PIC;
 #endif
 
 #ifndef STBI_NO_PNM
+  stbi__rewind(&s);
   if(stbi__pnm_info(&s,&x,&y,&comp))
     return STBI_FILE_TYPE_PNM;
 #endif
 
 #ifndef STBI_NO_HDR
+  stbi__rewind(&s);
   if(stbi__hdr_info(&s,&x,&y,&comp))
     return STBI_FILE_TYPE_HDR;
 #endif
 
 #ifndef STBI_NO_TGA
+  stbi__rewind(&s);
   if (stbi__tga_info(&s,&x,&y,&comp))
     return STBI_FILE_TYPE_TGA;
 #endif
