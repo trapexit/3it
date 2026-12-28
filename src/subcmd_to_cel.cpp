@@ -37,6 +37,7 @@
 #include "fmt.hpp"
 
 #include <algorithm>
+#include <bitset>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
@@ -441,6 +442,32 @@ namespace l
   }
 
   static
+  bool
+  has_opaque_black(const Bitmap &bitmap_)
+  {
+    for(size_t y = 0; y < bitmap_.h; ++y)
+      for(size_t x = 0; x < bitmap_.w; ++x)
+        {
+          const RGBA8888 *p = bitmap_.xy(x,y);
+          if((p->a != 0) && (RGBA8888Converter::to_rgb0555(p) == 0))
+            return true;
+        }
+    return false;
+  }
+
+  static
+  uint64_t
+  count_transparent_pixels(const Bitmap &bitmap_)
+  {
+    uint64_t c = 0;
+    for(size_t y = 0; y < bitmap_.h; ++y)
+      for(size_t x = 0; x < bitmap_.w; ++x)
+        if(bitmap_.xy(x,y)->a == 0)
+          ++c;
+    return c;
+  }
+
+  static
   void
   apply_transform(CelControlChunk &ccc_,
                   const int        orig_w_,
@@ -531,29 +558,30 @@ namespace l
   }
 
   static
-  bool
-  has_opaque_black(const Bitmap &bitmap_)
+  size_t
+  entries_file_size(const std::vector<WriteFile::CelEntry> &entries_,
+                    const bool                              write_plut_)
   {
-    for(size_t y = 0; y < bitmap_.h; ++y)
-      for(size_t x = 0; x < bitmap_.w; ++x)
-        {
-          const RGBA8888 *p = bitmap_.xy(x,y);
-          if((p->a != 0) && (RGBA8888Converter::to_rgb0555(p) == 0))
-            return true;
-        }
-    return false;
-  }
+    size_t total = 0;
 
-  static
-  uint64_t
-  count_transparent_pixels(const Bitmap &bitmap_)
-  {
-    uint64_t c = 0;
-    for(size_t y = 0; y < bitmap_.h; ++y)
-      for(size_t x = 0; x < bitmap_.w; ++x)
-        if(bitmap_.xy(x,y)->a == 0)
-          ++c;
-    return c;
+    for(const auto &e : entries_)
+      {
+        total += sizeof(CelControlChunk);
+        total += (CHUNK_HDR_SIZE + e.pdat.size());
+        if(write_plut_ &&
+           e.ccc.coded() &&
+           (e.ccc.ccb_Flags & CCB_LDPLUT) &&
+           !e.plut.empty())
+          {
+            const size_t plut_entries =
+              std::max<size_t>(e.plut.size(),e.plut.min_size(e.ccc.bpp()));
+            total += (CHUNK_HDR_SIZE +
+                      CHUNK_PLUT_SIZE_SIZE +
+                      (plut_entries * CHUNK_PLUT_VAL_SIZE));
+          }
+      }
+
+    return total;
   }
 
   static
@@ -581,6 +609,41 @@ namespace l
       }
 
     return cost;
+  }
+
+  static
+  uint64_t
+  entries_speed_cost(const std::vector<WriteFile::CelEntry> &entries_,
+                     const bool                              write_plut_)
+  {
+    uint64_t total = 0;
+
+    for(const auto &e : entries_)
+      {
+        const bool zt = !e.ccc.bgnd();
+        uint64_t c = 0;
+        if(e.ccc.packed())
+          c = CelPacker::estimate_madam_cost(e.pdat,e.ccc.bpp(),e.ccc.ccb_Height,zt);
+        else
+          c = ((static_cast<uint64_t>(e.pdat.size()) / 4ULL) * 125ULL +
+               (zt ? (e.transparent_px * 22ULL) : 0ULL));
+
+        if(write_plut_ &&
+           e.ccc.coded() &&
+           (e.ccc.ccb_Flags & CCB_LDPLUT) &&
+           !e.plut.empty())
+          c += (((e.plut.min_size(e.ccc.bpp()) + 1u) / 2u) * 125ULL);
+
+        // Destination bounding-box fill/traversal cost + per-CCB setup (calibrated to B4 HUD 2.79x speedup).
+        const uint64_t bbox_px =
+          ((e.rendered_px != 0) ?
+           e.rendered_px :
+           (static_cast<uint64_t>(e.ccc.ccb_Width) *
+            static_cast<uint64_t>(e.ccc.ccb_Height)));
+        total += (c + (bbox_px * 8ULL) + 1000ULL);
+      }
+
+    return total;
   }
 
   static
@@ -821,17 +884,18 @@ namespace l
   }
 
   static
-  void
-  convert(const fs::path       &filepath_,
-          const Options::ToCEL &opts_,
-          Bitmap               &bitmap_)
+  bool
+  build_single_entry(const Options::ToCEL &opts_,
+                     const Bitmap         &src_bitmap_,
+                     const int             base_x_,
+                     const int             base_y_,
+                     WriteFile::CelEntry  &entry_,
+                     const int             extra_kx_ = 1,
+                     const int             extra_ky_ = 1)
   {
-    PLUT plut;
-    ByteVec pdat;
+    Bitmap bitmap = src_bitmap_;
     CelType celtype;
-    CelControlChunk ccc;
-    fs::path filepath;
-    bool zero_transparency;
+    bool zero_transparency = false;
     uint32_t custom_ppmpc = 0;
     bool used_vflip = false;
     int crop_x = 0;
@@ -843,15 +907,18 @@ namespace l
       ((opts_.ccb_flags.bgnd != Options::Flag::SET) &&
        (opts_.pre0_flags.bgnd != Options::Flag::SET));
 
-    if(opts_.trim)
-      l::trim_transparent_margins(bitmap_,bitmap_,crop_x,crop_y);
+    if(opts_.trim && (extra_kx_ == 1) && (extra_ky_ == 1))
+      l::trim_transparent_margins(bitmap,bitmap,crop_x,crop_y);
 
     if(opts_.collapse_scale)
-      l::collapse_uniform_scale(bitmap_,bitmap_,kx,ky);
+      l::collapse_uniform_scale(bitmap,bitmap,kx,ky);
 
-    const int orig_w = static_cast<int>(bitmap_.w) * kx;
-    const int orig_h = static_cast<int>(bitmap_.h) * ky;
-    const bool has_black = l::has_opaque_black(bitmap_);
+    kx *= extra_kx_;
+    ky *= extra_ky_;
+
+    const int orig_w = static_cast<int>(bitmap.w) * kx;
+    const int orig_h = static_cast<int>(bitmap.h) * ky;
+    const bool has_black = l::has_opaque_black(bitmap);
 
     celtype.bpp    = opts_.bpp;
     celtype.coded  = opts_.coded;
@@ -860,20 +927,20 @@ namespace l
 
     if(opts_.find_smallest.empty())
       {
-        bitmap_.rotate_to(opts_.rotation);
-        if(opts_.lrform && (bitmap_.h & 0x1))
+        bitmap.rotate_to(opts_.rotation);
+        if(opts_.lrform && (bitmap.h & 0x1))
           {
-            bitmap_.h--;
+            bitmap.h--;
             fmt::print(" - WARNING - LRFORM needs to be an even number of vertical lines"
                        ": truncating from {} to {} lines\n",
-                       bitmap_.h + 1,
-                       bitmap_.h);
+                       bitmap.h + 1,
+                       bitmap.h);
           }
 
-        zero_transparency = convert::bitmap_to_cel(bitmap_,
+        zero_transparency = convert::bitmap_to_cel(bitmap,
                                                    celtype,
-                                                   pdat,
-                                                   plut,
+                                                   entry_.pdat,
+                                                   entry_.plut,
                                                    allow_zero_transparency,
                                                    prefer_speed,
                                                    &custom_ppmpc,
@@ -881,10 +948,10 @@ namespace l
                                                    opts_.dual_pmode);
       }
     else if(opts_.find_smallest == "regular")
-      zero_transparency = l::find_smallest_regular(bitmap_,
+      zero_transparency = l::find_smallest_regular(bitmap,
                                                    celtype,
-                                                   plut,
-                                                   pdat,
+                                                   entry_.plut,
+                                                   entry_.pdat,
                                                    allow_zero_transparency,
                                                    opts_.write_plut,
                                                    opts_.allow_lossy,
@@ -892,10 +959,10 @@ namespace l
                                                    opts_.dual_pmode,
                                                    custom_ppmpc);
     else if(opts_.find_smallest == "rotation")
-      zero_transparency = l::find_smallest_rotation(bitmap_,
+      zero_transparency = l::find_smallest_rotation(bitmap,
                                                     celtype,
-                                                    plut,
-                                                    pdat,
+                                                    entry_.plut,
+                                                    entry_.pdat,
                                                     allow_zero_transparency,
                                                     opts_.write_plut,
                                                     opts_.allow_lossy,
@@ -907,41 +974,623 @@ namespace l
     else
       throw std::runtime_error("Unknown request");
 
-    if(pdat.empty())
-      return;
+    if(entry_.pdat.empty())
+      return false;
 
     int rot = 0;
-    sscanf(bitmap_.get("rotation","0").c_str(),"%d",&rot);
+    sscanf(bitmap.get("rotation","0").c_str(),"%d",&rot);
+    entry_.rotation       = rot;
+    entry_.transparent_px = l::count_transparent_pixels(bitmap);
+    entry_.rendered_px    = (static_cast<uint64_t>(orig_w) *
+                             static_cast<uint64_t>(orig_h));
 
-    l::populate_ccc(celtype,bitmap_.w,bitmap_.h,custom_ppmpc,ccc);
+    l::populate_ccc(celtype,bitmap.w,bitmap.h,custom_ppmpc,entry_.ccc);
     if((custom_ppmpc != 0) && has_black && (opts_.ccb_flags.noblk == Options::Flag::DEFAULT))
-      ccc.ccb_Flags |= CCB_NOBLK;
+      entry_.ccc.ccb_Flags |= CCB_NOBLK;
 
-    l::apply_transform(ccc,
+    l::apply_transform(entry_.ccc,
                        orig_w,
                        orig_h,
-                       crop_x,
-                       crop_y,
+                       base_x_ + crop_x,
+                       base_y_ + crop_y,
                        kx,
                        ky,
                        rot,
                        used_vflip,
                        opts_.auto_transform);
 
-    l::modify_ccb_flags(opts_.ccb_flags,ccc);
-    l::modify_pre0_flags(opts_.pre0_flags,ccc);
+    l::modify_ccb_flags(opts_.ccb_flags,entry_.ccc);
+    l::modify_pre0_flags(opts_.pre0_flags,entry_.ccc);
     if(zero_transparency)
       {
-        ccc.ccb_Flags &= ~CCB_BGND;
-        ccc.ccb_PRE0  &= ~PRE0_BGND;
+        entry_.ccc.ccb_Flags &= ~CCB_BGND;
+        entry_.ccc.ccb_PRE0  &= ~PRE0_BGND;
       }
 
-    filepath = l::generate_filepath(filepath_,
-                                    opts_.output_path,
-                                    bitmap_,
-                                    ccc);
+    return true;
+  }
 
-    l::write_file(filepath,opts_,ccc,pdat,plut);
+  static
+  size_t
+  hw_plut_dma_entries(const int bpp_)
+  {
+    if(bpp_ <= 2) return 8;
+    if(bpp_ == 4) return 16;
+    return 32;
+  }
+
+  static
+  size_t
+  bpp_slot_alignment(const int bpp_)
+  {
+    switch(bpp_)
+      {
+      case 1: return 2;
+      case 2: return 4;
+      case 4: return 16;
+      default: return 32;
+      }
+  }
+
+  static
+  void
+  finalize_multi_entries(std::vector<WriteFile::CelEntry> &entries_,
+                         const bool                        write_plut_,
+                         const bool                        pack_pluts_)
+  {
+    if(entries_.empty())
+      return;
+
+    bool has_host = false;
+    size_t host_idx = 0;
+    size_t host_cap = 0;
+    size_t host_used = 0;
+
+    for(size_t i = 0; i < entries_.size(); ++i)
+      {
+        auto &e = entries_[i];
+        if(!write_plut_)
+          e.plut.clear();
+
+        if(!e.ccc.coded() || e.plut.empty())
+          {
+            has_host = false;
+            continue;
+          }
+
+        const int bpp = e.ccc.bpp();
+        if(has_host)
+          {
+            auto &host = entries_[host_idx];
+            // 1. Exact duplicate PLUT reuse at PLUTA=0 when size fits in host's DMA window.
+            if((e.plut.size() <= host.plut.size()) &&
+               (e.plut.size() <= host_cap) &&
+               std::equal(e.plut.begin(),e.plut.end(),host.plut.begin()))
+              {
+                e.ccc.ccb_Flags &= ~(CCB_LDPLUT | CCB_PLUTA_MASK);
+                e.plut.clear();
+                continue;
+              }
+
+            // 2. Optional hardware-safe PLUT bank packing via CCB_PLUTA (respects LDPLUT DMA width).
+            if(pack_pluts_ && (bpp <= 4) && e.ccc.bgnd())
+              {
+                const size_t align = l::bpp_slot_alignment(bpp);
+                const size_t base = (((host_used + align - 1) / align) * align);
+                if((base + e.plut.size()) <= host_cap)
+                  {
+                    if(host.plut.size() < (base + e.plut.size()))
+                      host.plut.resize(base + e.plut.size(),0);
+                    for(size_t k = 0; k < e.plut.size(); ++k)
+                      host.plut[base + k] = e.plut[k];
+                    host_used = (base + e.plut.size());
+
+                    e.ccc.ccb_Flags &= ~(CCB_LDPLUT | CCB_PLUTA_MASK);
+                    e.ccc.ccb_Flags |= static_cast<uint32_t>((base >> 1) & CCB_PLUTA_MASK);
+                    e.plut.clear();
+                    continue;
+                  }
+              }
+          }
+
+        has_host = true;
+        host_idx = i;
+        host_cap = l::hw_plut_dma_entries(bpp);
+        host_used = e.plut.size();
+      }
+
+    for(size_t i = 0; i + 1 < entries_.size(); ++i)
+      entries_[i].ccc.ccb_Flags &= ~CCB_LAST;
+    entries_.back().ccc.ccb_Flags |= CCB_LAST;
+  }
+
+  struct RectBox
+  {
+    size_t x0, y0, x1, y1;
+  };
+
+  static
+  bool
+  trim_rect_box(const Bitmap &bitmap_,
+                const RectBox &in_,
+                RectBox       &out_,
+                size_t        &opaque_out_)
+  {
+    size_t min_x = in_.x1;
+    size_t min_y = in_.y1;
+    size_t max_x = in_.x0;
+    size_t max_y = in_.y0;
+    size_t opaque = 0;
+
+    for(size_t y = in_.y0; y < in_.y1; ++y)
+      {
+        for(size_t x = in_.x0; x < in_.x1; ++x)
+          {
+            if(bitmap_.xy(x,y)->a != 0)
+              {
+                ++opaque;
+                if(x < min_x) min_x = x;
+                if(x > max_x) max_x = x;
+                if(y < min_y) min_y = y;
+                if(y > max_y) max_y = y;
+              }
+          }
+      }
+
+    opaque_out_ = opaque;
+    if(opaque == 0)
+      return false;
+
+    out_ = {min_x, min_y, max_x + 1, max_y + 1};
+    return true;
+  }
+
+  static
+  void
+  split_sparse_rect(const Bitmap         &bitmap_,
+                    const RectBox        &box_,
+                    const int             depth_,
+                    std::vector<RectBox> &out_)
+  {
+    static constexpr size_t MIN_GAP = 6;
+    static constexpr size_t MAX_PIECES = 12;
+    RectBox tr;
+    size_t opaque = 0;
+
+    if(!l::trim_rect_box(bitmap_,box_,tr,opaque))
+      return;
+
+    const size_t w = (tr.x1 - tr.x0);
+    const size_t h = (tr.y1 - tr.y0);
+    if((depth_ >= 4) || (out_.size() >= MAX_PIECES))
+      {
+        out_.push_back(tr);
+        return;
+      }
+
+    // 1. Find widest horizontal empty-row gap and vertical empty-column gap.
+    size_t best_hgap = 0, best_hcut = 0;
+    {
+      size_t run = 0;
+      for(size_t y = tr.y0; y < tr.y1; ++y)
+        {
+          bool empty = true;
+          for(size_t x = tr.x0; x < tr.x1; ++x)
+            if(bitmap_.xy(x,y)->a != 0) { empty = false; break; }
+          if(empty)
+            {
+              ++run;
+            }
+          else
+            {
+              if(run > best_hgap) { best_hgap = run; best_hcut = y; }
+              run = 0;
+            }
+        }
+    }
+
+    size_t best_vgap = 0, best_vcut = 0;
+    {
+      size_t run = 0;
+      for(size_t x = tr.x0; x < tr.x1; ++x)
+        {
+          bool empty = true;
+          for(size_t y = tr.y0; y < tr.y1; ++y)
+            if(bitmap_.xy(x,y)->a != 0) { empty = false; break; }
+          if(empty)
+            {
+              ++run;
+            }
+          else
+            {
+              if(run > best_vgap) { best_vgap = run; best_vcut = x; }
+              run = 0;
+            }
+        }
+    }
+
+    if((best_hgap >= MIN_GAP) || (best_vgap >= MIN_GAP))
+      {
+        if((best_hgap * w) >= (best_vgap * h))
+          {
+            l::split_sparse_rect(bitmap_,{tr.x0,tr.y0,tr.x1,best_hcut - best_hgap},depth_ + 1,out_);
+            l::split_sparse_rect(bitmap_,{tr.x0,best_hcut,tr.x1,tr.y1},depth_ + 1,out_);
+          }
+        else
+          {
+            l::split_sparse_rect(bitmap_,{tr.x0,tr.y0,best_vcut - best_vgap,tr.y1},depth_ + 1,out_);
+            l::split_sparse_rect(bitmap_,{best_vcut,tr.y0,tr.x1,tr.y1},depth_ + 1,out_);
+          }
+        return;
+      }
+
+    // 2. Hollow interior detection (e.g., HUD frame / L-shape):
+    // If fill ratio < 60%, check if isolating rows with a large interior transparent hole
+    // lets the middle split vertically (or columns with a large vertical hole split horizontally).
+    if((w >= 16) && (h >= 16) && ((opaque * 100) < (w * h * 60)))
+      {
+        size_t first_hollow_y = tr.y1;
+        size_t last_hollow_y = tr.y0;
+        for(size_t y = tr.y0; y < tr.y1; ++y)
+          {
+            size_t max_tr = 0, cur_tr = 0;
+            for(size_t x = tr.x0; x < tr.x1; ++x)
+              {
+                if(bitmap_.xy(x,y)->a == 0) { if(++cur_tr > max_tr) max_tr = cur_tr; }
+                else cur_tr = 0;
+              }
+            if(max_tr >= (w / 2))
+              {
+                if(y < first_hollow_y) first_hollow_y = y;
+                if(y >= last_hollow_y) last_hollow_y = y + 1;
+              }
+          }
+
+        if((first_hollow_y < last_hollow_y) &&
+           ((first_hollow_y > tr.y0) || (last_hollow_y < tr.y1)))
+          {
+            if(first_hollow_y > tr.y0)
+              l::split_sparse_rect(bitmap_,{tr.x0,tr.y0,tr.x1,first_hollow_y},depth_ + 1,out_);
+            l::split_sparse_rect(bitmap_,{tr.x0,first_hollow_y,tr.x1,last_hollow_y},depth_ + 1,out_);
+            if(last_hollow_y < tr.y1)
+              l::split_sparse_rect(bitmap_,{tr.x0,last_hollow_y,tr.x1,tr.y1},depth_ + 1,out_);
+            return;
+          }
+      }
+
+    out_.push_back(tr);
+  }
+
+  static
+  void
+  build_sparse_entries(const Options::ToCEL              &opts_,
+                       const Bitmap                      &bitmap_,
+                       std::vector<WriteFile::CelEntry>  &entries_)
+  {
+    std::vector<RectBox> boxes;
+    l::split_sparse_rect(bitmap_,{0,0,bitmap_.w,bitmap_.h},0,boxes);
+    if(boxes.size() < 2)
+      return;
+
+    Options::ToCEL sub_opts = opts_;
+    sub_opts.trim = false;
+
+    entries_.clear();
+    entries_.reserve(boxes.size());
+    for(const auto &b : boxes)
+      {
+        Bitmap sub = l::crop_bitmap(bitmap_,b.x0,b.y0,(b.x1 - b.x0),(b.y1 - b.y0));
+        WriteFile::CelEntry entry;
+        if(!l::build_single_entry(sub_opts,sub,static_cast<int>(b.x0),static_cast<int>(b.y0),entry))
+          {
+            entries_.clear();
+            return;
+          }
+        entries_.push_back(std::move(entry));
+      }
+
+    l::finalize_multi_entries(entries_,opts_.write_plut,opts_.pack_pluts);
+  }
+
+  static
+  bool
+  rows_equal(const Bitmap &b_,
+             const size_t  y0_,
+             const size_t  y1_)
+  {
+    for(size_t x = 0; x < b_.w; ++x)
+      if(!l::same_rgb0555_or_alpha(b_.xy(x,y0_),b_.xy(x,y1_)))
+        return false;
+    return true;
+  }
+
+  static
+  bool
+  cols_equal(const Bitmap &b_,
+             const size_t  x0_,
+             const size_t  x1_)
+  {
+    for(size_t y = 0; y < b_.h; ++y)
+      if(!l::same_rgb0555_or_alpha(b_.xy(x0_,y),b_.xy(x1_,y)))
+        return false;
+    return true;
+  }
+
+  static
+  void
+  build_run_collapsed_entries(const Options::ToCEL              &opts_,
+                              const Bitmap                      &bitmap_,
+                              std::vector<WriteFile::CelEntry>  &best_entries_)
+  {
+    struct Span { size_t start; size_t len; bool repeated; };
+    static constexpr size_t MIN_RUN = 4;
+
+    auto build_spans = [&](const size_t total_, auto eq_fn_) -> std::vector<Span>
+    {
+      std::vector<Span> raw;
+      size_t i = 0;
+      while(i < total_)
+        {
+          size_t j = i + 1;
+          while((j < total_) && eq_fn_(i,j))
+            ++j;
+          raw.push_back({i,j - i,(j - i) >= MIN_RUN});
+          i = j;
+        }
+      std::vector<Span> merged;
+      for(const auto &s : raw)
+        {
+          if(!s.repeated && !merged.empty() && !merged.back().repeated)
+            merged.back().len += s.len;
+          else
+            merged.push_back(s);
+        }
+      return merged;
+    };
+
+    const std::vector<Span> y_spans = build_spans(bitmap_.h,[&](size_t a, size_t b){ return l::rows_equal(bitmap_,a,b); });
+    const std::vector<Span> x_spans = build_spans(bitmap_.w,[&](size_t a, size_t b){ return l::cols_equal(bitmap_,a,b); });
+
+    const bool has_y_rep = std::any_of(y_spans.begin(),y_spans.end(),[](const Span &s){ return s.repeated; });
+    const bool has_x_rep = std::any_of(x_spans.begin(),x_spans.end(),[](const Span &s){ return s.repeated; });
+    if(!has_y_rep && !has_x_rep)
+      return;
+
+    Options::ToCEL sub_opts = opts_;
+    sub_opts.trim = false;
+    size_t best_size = std::numeric_limits<size_t>::max();
+
+    auto try_grid = [&](const std::vector<Span> &ys_, const std::vector<Span> &xs_)
+    {
+      const size_t ncells = (ys_.size() * xs_.size());
+      if((ncells == 0) || (ncells > 12))
+        return;
+
+      std::vector<WriteFile::CelEntry> cand;
+      for(const auto &ys : ys_)
+        {
+          for(const auto &xs : xs_)
+            {
+              const size_t cw = (xs.repeated ? 1 : xs.len);
+              const size_t ch = (ys.repeated ? 1 : ys.len);
+              const int kx = (xs.repeated ? static_cast<int>(xs.len) : 1);
+              const int ky = (ys.repeated ? static_cast<int>(ys.len) : 1);
+
+              Bitmap sub = l::crop_bitmap(bitmap_,xs.start,ys.start,cw,ch);
+              bool all_trans = true;
+              for(size_t py = 0; (py < ch) && all_trans; ++py)
+                for(size_t px = 0; px < cw; ++px)
+                  if(sub.xy(px,py)->a != 0) { all_trans = false; break; }
+              if(all_trans)
+                continue;
+
+              WriteFile::CelEntry entry;
+              if(!l::build_single_entry(sub_opts,sub,static_cast<int>(xs.start),static_cast<int>(ys.start),entry,kx,ky))
+                return;
+              cand.push_back(std::move(entry));
+            }
+        }
+
+      if(cand.empty())
+        return;
+
+      l::finalize_multi_entries(cand,opts_.write_plut,opts_.pack_pluts);
+      const size_t sz = l::entries_file_size(cand,opts_.write_plut);
+      if(sz < best_size)
+        {
+          best_size = sz;
+          best_entries_ = std::move(cand);
+        }
+    };
+
+    const std::vector<Span> whole_y = {{0,bitmap_.h,false}};
+    const std::vector<Span> whole_x = {{0,bitmap_.w,false}};
+    if(has_y_rep)
+      try_grid(y_spans,whole_x);
+    if(has_x_rep)
+      try_grid(whole_y,x_spans);
+    if(has_y_rep && has_x_rep)
+      try_grid(y_spans,x_spans);
+  }
+
+  static
+  void
+  build_band_entries(const Options::ToCEL              &opts_,
+                     const Bitmap                      &bitmap_,
+                     std::vector<WriteFile::CelEntry>  &best_entries_)
+  {
+    if(bitmap_.h < 8)
+      return;
+
+    auto color_tier = [](const size_t c_) -> int
+    {
+      if(c_ <= 2)  return 1;
+      if(c_ <= 4)  return 2;
+      if(c_ <= 16) return 4;
+      if(c_ <= 32) return 6;
+      return 16;
+    };
+
+    // Candidate 1: Natural palette-tier boundary cuts (min 4 rows per band, max 8 bands).
+    std::vector<std::pair<size_t,size_t>> natural_bands;
+    {
+      std::bitset<32768> seen;
+      size_t count = 0;
+      size_t band_y0 = 0;
+
+      for(size_t y = 0; y < bitmap_.h; ++y)
+        {
+          std::bitset<32768> row_seen;
+          size_t added = 0;
+          for(size_t x = 0; x < bitmap_.w; ++x)
+            {
+              const RGBA8888 *p = bitmap_.xy(x,y);
+              if(p->a == 0)
+                continue;
+              const u16 c = (RGBA8888Converter::to_rgb0555(p) & 0x7FFF);
+              if(!seen.test(c) && !row_seen.test(c))
+                ++added;
+              row_seen.set(c);
+            }
+
+          if(((y - band_y0) >= 4) &&
+             (natural_bands.size() < 7) &&
+             (color_tier(count + added) > color_tier(count)))
+            {
+              natural_bands.push_back({band_y0,y});
+              band_y0 = y;
+              seen = row_seen;
+              count = row_seen.count();
+            }
+          else
+            {
+              seen |= row_seen;
+              count += added;
+            }
+        }
+      natural_bands.push_back({band_y0,bitmap_.h});
+    }
+
+    size_t best_size = std::numeric_limits<size_t>::max();
+    Options::ToCEL sub_opts = opts_;
+    sub_opts.trim = false;
+    if(sub_opts.find_smallest.empty())
+      sub_opts.find_smallest = "regular";
+
+    auto try_bands = [&](const std::vector<std::pair<size_t,size_t>> &bands_)
+    {
+      if(bands_.size() < 2)
+        return;
+
+      std::vector<WriteFile::CelEntry> cand;
+      cand.reserve(bands_.size());
+      for(const auto &br : bands_)
+        {
+          Bitmap sub = l::crop_bitmap(bitmap_,0,br.first,bitmap_.w,br.second - br.first);
+          WriteFile::CelEntry entry;
+          if(!l::build_single_entry(sub_opts,sub,0,static_cast<int>(br.first),entry))
+            return;
+          cand.push_back(std::move(entry));
+        }
+
+      l::finalize_multi_entries(cand,opts_.write_plut,opts_.pack_pluts);
+      const size_t sz = l::entries_file_size(cand,opts_.write_plut);
+      if(sz < best_size)
+        {
+          best_size = sz;
+          best_entries_ = std::move(cand);
+        }
+    };
+
+    try_bands(natural_bands);
+
+    // Candidate 2: Uniform horizontal K-band partitions (K=2,4,8) for high-color images.
+    for(const size_t k : {size_t(2), size_t(4), size_t(8)})
+      {
+        if((bitmap_.h / k) < 4)
+          continue;
+        std::vector<std::pair<size_t,size_t>> ubands;
+        for(size_t i = 0; i < k; ++i)
+          {
+            const size_t y0 = ((i * bitmap_.h) / k);
+            const size_t y1 = (((i + 1) * bitmap_.h) / k);
+            if(y1 > y0)
+              ubands.push_back({y0,y1});
+          }
+        try_bands(ubands);
+      }
+  }
+
+  static
+  void
+  convert(const fs::path       &filepath_,
+          const Options::ToCEL &opts_,
+          Bitmap               &bitmap_)
+  {
+    WriteFile::CelEntry single;
+    if(!l::build_single_entry(opts_,bitmap_,0,0,single))
+      return;
+
+    if(!opts_.write_plut)
+      single.plut.clear();
+
+    const bool prefer_speed = (opts_.optimize == "speed");
+    std::vector<WriteFile::CelEntry> best_entries = {single};
+    uint64_t best_metric =
+      (prefer_speed ?
+       l::entries_speed_cost(best_entries,opts_.write_plut) :
+       static_cast<uint64_t>(l::entries_file_size(best_entries,opts_.write_plut)));
+
+    auto consider_entries = [&](std::vector<WriteFile::CelEntry> &&cand_)
+    {
+      if(cand_.empty())
+        return;
+      const uint64_t m =
+        (prefer_speed ?
+         l::entries_speed_cost(cand_,opts_.write_plut) :
+         static_cast<uint64_t>(l::entries_file_size(cand_,opts_.write_plut)));
+      if(m < best_metric)
+        {
+          best_metric = m;
+          best_entries = std::move(cand_);
+        }
+    };
+
+    if(opts_.split_sparse)
+      {
+        std::vector<WriteFile::CelEntry> sparse_entries;
+        l::build_sparse_entries(opts_,bitmap_,sparse_entries);
+        consider_entries(std::move(sparse_entries));
+      }
+
+    if(opts_.collapse_runs)
+      {
+        std::vector<WriteFile::CelEntry> run_entries;
+        l::build_run_collapsed_entries(opts_,bitmap_,run_entries);
+        consider_entries(std::move(run_entries));
+      }
+
+    if(opts_.split_bands)
+      {
+        std::vector<WriteFile::CelEntry> band_entries;
+        l::build_band_entries(opts_,bitmap_,band_entries);
+        consider_entries(std::move(band_entries));
+      }
+
+    bitmap_.set("rotation",fmt::to_string(best_entries[0].rotation));
+    fs::path filepath = l::generate_filepath(filepath_,
+                                             opts_.output_path,
+                                             bitmap_,
+                                             best_entries[0].ccc);
+
+    if(best_entries.size() >= 2)
+      {
+        WriteFile::cels(filepath,best_entries);
+        fmt::print(" - {}\n",filepath);
+        return;
+      }
+
+    l::write_file(filepath,opts_,best_entries[0].ccc,best_entries[0].pdat,best_entries[0].plut);
   }
 
   static
@@ -1073,10 +1722,10 @@ namespace l
           {
             auto diriter = fs::recursive_directory_iterator(filepath);
 
-            for(const fs::directory_entry &de : diriter)
+            for(const fs::directory_entry &sub_de : diriter)
               {
-                if(de.is_regular_file())
-                  rv.emplace_back(de.path());
+                if(sub_de.is_regular_file())
+                  rv.emplace_back(sub_de.path());
               }
           }
       }

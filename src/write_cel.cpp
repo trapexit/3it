@@ -118,3 +118,29 @@ WriteFile::cel(const std::filesystem::path &filepath_,
 
   f.close();
 }
+
+void
+WriteFile::cels(const std::filesystem::path &filepath_,
+                const std::vector<CelEntry> &entries_)
+{
+  int rv;
+  FileRW f;
+
+  rv = f.open_write_trunc(filepath_);
+  if((rv < 0) || f.error())
+    throw std::system_error(-rv,
+                            std::system_category(),
+                            "failed to open "+filepath_.string());
+
+  for(const auto &e : entries_)
+    {
+      write_ccc(f,e.ccc);
+      write_pdat(f,e.pdat);
+      write_plut(f,e.ccc,e.plut);
+    }
+
+  if(f.error())
+    throw std::system_error(errno,std::system_category(),"failed to write "+filepath_.string());
+
+  f.close();
+}

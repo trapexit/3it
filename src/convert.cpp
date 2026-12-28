@@ -431,24 +431,78 @@ blit_ccb_int_affine(const Bitmap       &raw_,
 
 static
 void
-decode_single_ccb_bitmap(CelControlChunk &ccc_,
-                         cPDAT            pdat_,
-                         const PLUT      &plut_,
-                         Bitmap          &out_)
+flush_ccb_chain(std::vector<std::pair<CelControlChunk,Bitmap>> &chain_,
+                std::vector<Bitmap>                            &bitmaps_)
 {
-  Bitmap raw;
-  ::to_bitmap(ccc_,pdat_,plut_,raw);
+  if(chain_.empty())
+    return;
 
-  CCBIntAffine xf;
-  if(!::extract_ccb_int_affine(ccc_,raw,xf) || xf.is_identity())
+  if(chain_.size() == 1)
     {
-      out_ = std::move(raw);
+      CCBIntAffine xf;
+      if(!::extract_ccb_int_affine(chain_[0].first,chain_[0].second,xf) || xf.is_identity())
+        {
+          bitmaps_.emplace_back(std::move(chain_[0].second));
+        }
+      else
+        {
+          Bitmap canvas(static_cast<uint64_t>(xf.max_x),static_cast<uint64_t>(xf.max_y));
+          ::blit_ccb_int_affine(chain_[0].second,xf,canvas);
+          bitmaps_.emplace_back(std::move(canvas));
+        }
+      chain_.clear();
       return;
     }
 
-  Bitmap canvas(static_cast<uint64_t>(xf.max_x),static_cast<uint64_t>(xf.max_y));
-  ::blit_ccb_int_affine(raw,xf,canvas);
-  out_ = std::move(canvas);
+  std::vector<CCBIntAffine> xfs(chain_.size());
+  s64 max_x = 0;
+  s64 max_y = 0;
+  bool can_composite = true;
+
+  for(size_t i = 0; i < chain_.size(); ++i)
+    {
+      if(!::extract_ccb_int_affine(chain_[i].first,chain_[i].second,xfs[i]))
+        {
+          can_composite = false;
+          break;
+        }
+      if(xfs[i].max_x > max_x) max_x = xfs[i].max_x;
+      if(xfs[i].max_y > max_y) max_y = xfs[i].max_y;
+    }
+
+  if(!can_composite || (max_x <= 0) || (max_y <= 0))
+    {
+      for(auto &item : chain_)
+        bitmaps_.emplace_back(std::move(item.second));
+      chain_.clear();
+      return;
+    }
+
+  Bitmap canvas(static_cast<uint64_t>(max_x),static_cast<uint64_t>(max_y));
+  for(size_t i = 0; i < chain_.size(); ++i)
+    ::blit_ccb_int_affine(chain_[i].second,xfs[i],canvas);
+
+  bitmaps_.emplace_back(std::move(canvas));
+  chain_.clear();
+}
+
+static
+void
+emit_ccb_piece(CelControlChunk                                &ccc_,
+               cPDAT                                           pdat_,
+               const PLUT                                     &plut_,
+               std::vector<std::pair<CelControlChunk,Bitmap>> &chain_,
+               std::vector<Bitmap>                            &bitmaps_)
+{
+  if(!(ccc_.ccb_Flags & CCB_SKIP))
+    {
+      Bitmap raw;
+      ::to_bitmap(ccc_,pdat_,plut_,raw);
+      chain_.emplace_back(ccc_,std::move(raw));
+    }
+
+  if(ccc_.ccb_Flags & CCB_LAST)
+    ::flush_ccb_chain(chain_,bitmaps_);
 }
 
 void
@@ -459,6 +513,7 @@ convert::cel_to_bitmap(cspan<u8>       data_,
   CelControlChunk ccc;
   cPDAT pdat;
   PLUT plut;
+  std::vector<std::pair<CelControlChunk,Bitmap>> chain;
 
   plut.assign(32,0);
   ChunkReader::chunkify(data_,chunks);
@@ -470,10 +525,7 @@ convert::cel_to_bitmap(cspan<u8>       data_,
         case CHUNK_CCB:
           {
             if(ccc && pdat)
-              {
-                bitmaps_.emplace_back();
-                ::decode_single_ccb_bitmap(ccc,pdat,plut,bitmaps_.back());
-              }
+              ::emit_ccb_piece(ccc,pdat,plut,chain,bitmaps_);
 
             ccc  = chunk;
             pdat = cPDAT();
@@ -484,10 +536,7 @@ convert::cel_to_bitmap(cspan<u8>       data_,
             u32 offset;
 
             if(ccc && pdat)
-              {
-                bitmaps_.emplace_back();
-                ::decode_single_ccb_bitmap(ccc,pdat,plut,bitmaps_.back());
-              }
+              ::emit_ccb_piece(ccc,pdat,plut,chain,bitmaps_);
 
             offset = (ccc.ccbpre() ? 0 : (ccc.packed() ? 4 : 8));
 
@@ -520,10 +569,9 @@ convert::cel_to_bitmap(cspan<u8>       data_,
     }
 
   if(ccc && pdat)
-    {
-      bitmaps_.emplace_back();
-      ::decode_single_ccb_bitmap(ccc,pdat,plut,bitmaps_.back());
-    }
+    ::emit_ccb_piece(ccc,pdat,plut,chain,bitmaps_);
+
+  ::flush_ccb_chain(chain,bitmaps_);
 }
 
 void
