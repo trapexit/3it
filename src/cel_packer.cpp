@@ -323,9 +323,223 @@ pass1_choice_is_better(const RowChoice &candidate_,
 
 static
 PackedDataPacketVec
+pass1b_optimize_row_for_speed(const std::vector<u32> &pixels_,
+                              const u32               bpp_,
+                              const bool              zero_transparency_,
+                              const std::vector<bool> &transparent_suffix_,
+                              const std::vector<u32> &best_cost_,
+                              const u32               slack_)
+{
+  const size_t n = pixels_.size();
+  const size_t stride = (slack_ + 1);
+  const u32 INF = std::numeric_limits<u32>::max();
+  std::vector<u32> alpha_prefix(n + 1,0);
+  std::vector<u32> dp_lz((n + 1) * stride,INF);
+  std::vector<u32> dp_pk((n + 1) * stride,INF);
+  std::vector<RowChoice> dp_choice((n + 1) * stride);
+  std::vector<u32> dp_next_s((n + 1) * stride,0);
+
+  for(size_t i = 0; i < n; ++i)
+    alpha_prefix[i + 1] = alpha_prefix[i] + ((pixels_[i] == ALPHA) ? 1u : 0u);
+
+  for(u32 s = 0; s <= slack_; ++s)
+    {
+      dp_lz[n * stride + s] = 0;
+      dp_pk[n * stride + s] = 1;
+    }
+
+  for(size_t pos = n; pos-- > 0;)
+    {
+      const size_t row_off = (pos * stride);
+      const u32 base_cost = best_cost_[pos];
+
+      auto consider = [&](const size_t end_,
+                          const u32    type_)
+      {
+        const u32 total_cost =
+          ((type_ == PACK_EOL) ?
+           DATA_PACKET_DATA_TYPE_SIZE :
+           (packet_size_in_bits(type_,end_ - pos,bpp_) + best_cost_[end_]));
+        const u32 rc = (total_cost - base_cost);
+
+        if(rc > slack_)
+          return;
+
+        if(type_ == PACK_EOL)
+          {
+            for(u32 s = rc; s <= slack_; ++s)
+              {
+                const size_t idx = (row_off + s);
+                if((0 < dp_lz[idx]) ||
+                   ((0 == dp_lz[idx]) && (1 < dp_pk[idx])))
+                  {
+                    dp_lz[idx] = 0;
+                    dp_pk[idx] = 1;
+                    dp_choice[idx] = {pos,end_,type_};
+                    dp_next_s[idx] = 0;
+                  }
+              }
+            return;
+          }
+
+        const u32 add_lz =
+          (((type_ == PACK_LITERAL) && zero_transparency_) ?
+           (alpha_prefix[end_] - alpha_prefix[pos]) :
+           0u);
+        const size_t end_off = (end_ * stride);
+
+        for(u32 s = rc; s <= slack_; ++s)
+          {
+            const u32 next_s = (s - rc);
+            const size_t nidx = (end_off + next_s);
+            if(dp_pk[nidx] == INF)
+              continue;
+
+            const u32 cand_lz = (add_lz + dp_lz[nidx]);
+            const u32 cand_pk = (1u + dp_pk[nidx]);
+            const size_t idx = (row_off + s);
+
+            const size_t cur_len = (dp_choice[idx].end - dp_choice[idx].begin);
+            const size_t cand_len = (end_ - pos);
+
+            if((cand_lz < dp_lz[idx]) ||
+               ((cand_lz == dp_lz[idx]) && (cand_pk < dp_pk[idx])) ||
+               ((cand_lz == dp_lz[idx]) && (cand_pk == dp_pk[idx]) &&
+                ((cand_len > cur_len) ||
+                 ((cand_len == cur_len) && (type_ > dp_choice[idx].type)))))
+              {
+                dp_lz[idx] = cand_lz;
+                dp_pk[idx] = cand_pk;
+                dp_choice[idx] = {pos,end_,type_};
+                dp_next_s[idx] = next_s;
+              }
+          }
+      };
+
+      if(transparent_suffix_[pos])
+        consider(n,PACK_EOL);
+
+      if(zero_transparency_)
+        {
+          for(size_t end = pos + 1;
+              (end <= n) && ((end - pos) <= MAX_PACKET_PIXELS);
+              ++end)
+            consider(end,PACK_LITERAL);
+        }
+
+      if(pixels_[pos] == ALPHA)
+        {
+          size_t end = pos;
+
+          while((end < n) &&
+                ((end - pos) < MAX_PACKET_PIXELS) &&
+                (pixels_[end] == ALPHA))
+            {
+              ++end;
+              if(transparent_suffix_[end])
+                continue;
+
+              consider(end,PACK_TRANSPARENT);
+            }
+        }
+      else
+        {
+          size_t packed_end = pos + 1;
+
+          while((packed_end < n) &&
+                ((packed_end - pos) < MAX_PACKET_PIXELS) &&
+                (pixels_[packed_end] == pixels_[pos]) &&
+                (pixels_[packed_end] != ALPHA))
+            ++packed_end;
+
+          if(!zero_transparency_)
+            {
+              for(size_t end = pos + 1;
+                  (end <= n) && ((end - pos) <= MAX_PACKET_PIXELS) && (pixels_[end - 1] != ALPHA);
+                  ++end)
+                consider(end,PACK_LITERAL);
+            }
+
+          for(size_t end = pos + 2; end <= packed_end; ++end)
+            consider(end,PACK_PACKED);
+        }
+    }
+
+  PackedDataPacketVec out;
+  size_t pos = 0;
+  u32 s = slack_;
+  while(pos < n)
+    {
+      const size_t idx = (pos * stride + s);
+      const RowChoice &choice = dp_choice[idx];
+      PackedDataPacket packet;
+
+      if(choice.type == PACK_EOL)
+        {
+          packet.type = PACK_EOL;
+          packet.bpp = bpp_;
+          out.emplace_back(std::move(packet));
+          break;
+        }
+
+      packet = build_packet_from_range(pixels_,
+                                       bpp_,
+                                       choice.begin,
+                                       choice.end,
+                                       choice.type,
+                                       zero_transparency_);
+      out.emplace_back(std::move(packet));
+      pos = choice.end;
+      s = dp_next_s[idx];
+    }
+
+  if(out.empty() || !out.back().is_eol())
+    {
+      PackedDataPacket eol;
+      eol.type = PACK_EOL;
+      eol.bpp = bpp_;
+      out.emplace_back(std::move(eol));
+    }
+
+  return out;
+}
+
+static
+u32
+calc_min_packets_no_lit_zeros(const std::vector<u32> &pixels_)
+{
+  size_t last_opaque = pixels_.size();
+
+  while((last_opaque > 0) && (pixels_[last_opaque - 1] == ALPHA))
+    --last_opaque;
+
+  u32 packets = 1u; // PACK_EOL
+  size_t pos = 0;
+
+  while(pos < last_opaque)
+    {
+      const bool is_alpha = (pixels_[pos] == ALPHA);
+      size_t end = pos + 1;
+
+      while((end < last_opaque) && ((pixels_[end] == ALPHA) == is_alpha))
+        ++end;
+
+      const size_t run_len = (end - pos);
+      packets += static_cast<u32>((run_len + MAX_PACKET_PIXELS - 1u) / MAX_PACKET_PIXELS);
+      pos = end;
+    }
+
+  return packets;
+}
+
+static
+PackedDataPacketVec
 pass1_optimize_row_encoding(const std::vector<u32> &pixels_,
                             const u32               bpp_,
-                            const bool              zero_transparency_)
+                            const u32               offset_width_,
+                            const bool              zero_transparency_,
+                            const bool              optimize_slack_,
+                            const bool              is_last_row_)
 {
   const size_t n = pixels_.size();
   std::vector<u32> best_cost(n + 1,std::numeric_limits<u32>::max());
@@ -439,6 +653,59 @@ pass1_optimize_row_encoding(const std::vector<u32> &pixels_,
   if(!has_choice[0])
     throw std::runtime_error("cel_packer: row candidate enumeration failed");
 
+  // Spend free padding slack (when NOT an EOL-spill candidate) to replace
+  // literal-zero transparent pixels with DUP PACK_TRANSPARENT / PACK_EOL
+  // and minimize total packet count at zero byte cost.
+  if(optimize_slack_)
+    {
+      const u32 b_with_eol = (offset_width_ + best_cost[0]);
+      const u32 b_no_eol = (b_with_eol - DATA_PACKET_DATA_TYPE_SIZE);
+      const u32 w_no = std::max<u32>(2u,(b_no_eol + 31u) / 32u);
+      const u32 w_yes = std::max<u32>(2u,(b_with_eol + 31u) / 32u);
+      const bool eol_spill_candidate = (!is_last_row_ && (w_yes > w_no));
+
+      if(!eol_spill_candidate)
+        {
+          const u32 slack = std::min<u32>(64u,(w_yes * 32u) - b_with_eol);
+
+          if(slack > 0)
+            {
+              bool has_lit_zeros = false;
+
+              if(zero_transparency_)
+                {
+                  for(size_t pos = 0; (pos < n) && !has_lit_zeros;)
+                    {
+                      const RowChoice &choice = best_choice[pos];
+                      if(choice.type == PACK_EOL)
+                        break;
+                      if(choice.type == PACK_LITERAL)
+                        {
+                          for(size_t i = choice.begin; i < choice.end; ++i)
+                            {
+                              if(pixels_[i] == ALPHA)
+                                {
+                                  has_lit_zeros = true;
+                                  break;
+                                }
+                            }
+                        }
+                      pos = choice.end;
+                    }
+                }
+
+              if(has_lit_zeros ||
+                 (best_packets[0] > ::calc_min_packets_no_lit_zeros(pixels_)))
+                return pass1b_optimize_row_for_speed(pixels_,
+                                                     bpp_,
+                                                     zero_transparency_,
+                                                     transparent_suffix,
+                                                     best_cost,
+                                                     slack);
+            }
+        }
+    }
+
   PackedDataPacketVec out;
   for(size_t pos = 0; pos < n;)
     {
@@ -479,34 +746,48 @@ void
 pass1_optimize_rows(const Bitmap            &b_,
                     const RGBA8888Converter &pc_,
                     AbstractPackedImage     &api_,
-                    const bool               zero_transparency_)
+                    const bool               zero_transparency_,
+                    const bool               optimize_slack_)
 {
   for(size_t row = 0; row < api_.size(); row++)
     {
       const auto pixels = build_row_pixels(b_,pc_,row);
+      const bool is_last_row = ((row + 1) == api_.size());
       api_[row] = pass1_optimize_row_encoding(pixels,
                                               api_.bpp,
-                                              zero_transparency_);
+                                              api_.offset_width,
+                                              zero_transparency_,
+                                              optimize_slack_,
+                                              is_last_row);
     }
 }
 
 static
 void
 pass2_api_to_bitstreams(const AbstractPackedImage &api_,
-                        BitStreamVec              &rows_)
+                        BitStreamVec              &rows_,
+                        std::vector<u64>          &bits_before_eol_)
 {
   rows_.clear();
   rows_.resize(api_.size());
+  bits_before_eol_.assign(api_.size(),0);
   for(size_t i = 0; i < api_.size(); i++)
     {
       const auto &pdpvec = api_[i];
       auto       &row    = rows_[i];
+      bool        wrote_eol = false;
 
       // Reserve space for the row offset header.
       row.write(api_.offset_width,0);
       for(const auto &pdp : pdpvec)
         {
           const u32 count = pdp.pixel_count();
+
+          if(pdp.type == PACK_EOL)
+            {
+              bits_before_eol_[i] = row.tell_bits();
+              wrote_eol = true;
+            }
 
           row.write(DATA_PACKET_DATA_TYPE_SIZE,pdp.type);
           switch(pdp.type)
@@ -532,8 +813,11 @@ pass2_api_to_bitstreams(const AbstractPackedImage &api_,
             }
         }
 
-      if(pdpvec.empty() || !pdpvec.back().is_eol())
-        row.write(DATA_PACKET_DATA_TYPE_SIZE,PACK_EOL);
+      if(!wrote_eol)
+        {
+          bits_before_eol_[i] = row.tell_bits();
+          row.write(DATA_PACKET_DATA_TYPE_SIZE,PACK_EOL);
+        }
 
       // Finalize the row offset header before padding.
       {
@@ -564,10 +848,49 @@ pad_row(BitStream &row_)
 
 static
 void
-pass3_pad_rows(BitStreamVec &rows_)
+pass3_trim_eol_spill_and_pad_rows(const AbstractPackedImage &api_,
+                                  BitStreamVec              &rows_,
+                                  const std::vector<u64>    &bits_before_eol_)
 {
-  for(auto &row : rows_)
-    pad_row(row);
+  if(rows_.empty())
+    return;
+
+  // Always keep explicit PACK_EOL on the final row (emulator + memory safety).
+  pad_row(rows_.back());
+
+  // Walk bottom-to-top so row[i+1]'s offset header is finalized before checking.
+  // Safe EOL-spill elimination: only trim the 2-bit PACK_EOL spill word when
+  // row[i+1] starts with 00 (rem==0) or 0 (rem==1), verified on Sanyo TRY.
+  for(size_t i = rows_.size() - 1; i-- > 0;)
+    {
+      BitStream &row = rows_[i];
+      BitStream &next = rows_[i + 1];
+      const u64 b_no = bits_before_eol_[i];
+      const u64 b_yes = row.tell_bits();
+      const u64 w_no = std::max<u64>(2,(b_no + 31u) / 32u);
+      const u64 w_yes = std::max<u64>(2,(b_yes + 31u) / 32u);
+
+      if(w_yes > w_no)
+        {
+          const u64 rem = ((w_no * BITS_PER_WORD) - b_no);
+          const bool next_ok =
+            (((rem == 0) && (next.read_bit(0) == 0) && (next.read_bit(1) == 0)) ||
+             ((rem == 1) && (next.read_bit(0) == 0)));
+
+          if(next_ok)
+            {
+              row.rewind(b_yes - b_no);
+              pad_row(row);
+              row.shrink_to_idx();
+              row.write(0,
+                        api_.offset_width,
+                        (w_no - 2));
+              continue;
+            }
+        }
+
+      pad_row(row);
+    }
 }
 
 static
@@ -593,15 +916,17 @@ void
 pack_with_mode(const Bitmap            &b_,
                const RGBA8888Converter &pc_,
                const bool               zero_transparency_,
+               const bool               optimize_slack_,
                ByteVec                 &pdat_)
 {
   AbstractPackedImage api;
   BitStreamVec rows;
+  std::vector<u64> bits_before_eol;
 
   pass0_init_api(b_,pc_,api);
-  pass1_optimize_rows(b_,pc_,api,zero_transparency_);
-  pass2_api_to_bitstreams(api,rows);
-  pass3_pad_rows(rows);
+  pass1_optimize_rows(b_,pc_,api,zero_transparency_,optimize_slack_);
+  pass2_api_to_bitstreams(api,rows,bits_before_eol);
+  pass3_trim_eol_spill_and_pad_rows(api,rows,bits_before_eol);
   pass4_bitstreams_to_bytevec(rows,pdat_);
 }
 
@@ -631,12 +956,13 @@ can_use_zero_transparency(const Bitmap            &b_,
 bool
 CelPacker::pack_zero_transparency(const Bitmap            &b_,
                                   const RGBA8888Converter &pc_,
-                                  ByteVec                 &pdat_)
+                                  ByteVec                 &pdat_,
+                                  const bool               optimize_slack_)
 {
   if((pc_.bpp() >= BPP_16) || !::can_use_zero_transparency(b_,pc_))
     return false;
 
-  ::pack_with_mode(b_,pc_,true,pdat_);
+  ::pack_with_mode(b_,pc_,true,optimize_slack_,pdat_);
   return true;
 }
 
@@ -644,25 +970,31 @@ bool
 CelPacker::pack(const Bitmap            &b_,
                 const RGBA8888Converter &pc_,
                 ByteVec                 &pdat_,
-                const bool               allow_zero_transparency_)
+                const bool               allow_zero_transparency_,
+                const bool               optimize_slack_)
 {
-  ByteVec regular_pdat;
-
-  ::pack_with_mode(b_,pc_,false,regular_pdat);
-  if(allow_zero_transparency_ &&
+  const bool try_zero =
+    (allow_zero_transparency_ &&
      (pc_.bpp() < BPP_16) &&
-     ::can_use_zero_transparency(b_,pc_))
-    {
-      ByteVec zero_pdat;
+     ::can_use_zero_transparency(b_,pc_));
 
-      ::pack_with_mode(b_,pc_,true,zero_pdat);
-      if(zero_pdat.size() < regular_pdat.size())
-        {
-          pdat_ = std::move(zero_pdat);
-          return true;
-        }
+  if(!try_zero)
+    {
+      ::pack_with_mode(b_,pc_,false,optimize_slack_,pdat_);
+      return false;
     }
 
-  pdat_ = std::move(regular_pdat);
-  return false;
+  ByteVec regular_pdat;
+  ByteVec zero_pdat;
+
+  ::pack_with_mode(b_,pc_,false,false,regular_pdat);
+  ::pack_with_mode(b_,pc_,true,false,zero_pdat);
+
+  const bool use_zero = (zero_pdat.size() < regular_pdat.size());
+  if(optimize_slack_)
+    ::pack_with_mode(b_,pc_,use_zero,true,pdat_);
+  else
+    pdat_ = std::move(use_zero ? zero_pdat : regular_pdat);
+
+  return use_zero;
 };

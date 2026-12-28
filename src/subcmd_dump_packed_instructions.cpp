@@ -56,7 +56,8 @@ namespace l
   void
   unpack_row(const u32              row_,
              BitStreamReader       &bs_,
-             const CelControlChunk &ccc_)
+             const CelControlChunk &ccc_,
+             const u64              row_end_bits_)
   {
     uint8_t type;
     u32 pixel;
@@ -65,7 +66,6 @@ namespace l
     u32 pixels_read;
     u32 width;
     u32 line_size;
-    u32 start_offset;
 
     pixels_read = 0;
     bpp = ccc_.bpp();
@@ -74,6 +74,12 @@ namespace l
     do
       {
         u32 size;
+
+        if((bs_.tell_bits() + DATA_PACKET_DATA_TYPE_SIZE) > row_end_bits_)
+          {
+            fmt::println("eol: size=0; (implicit EOL-spill)");
+            break;
+          }
 
         size = DATA_PACKET_DATA_TYPE_SIZE;
         type = bs_.read(DATA_PACKET_DATA_TYPE_SIZE);
@@ -125,11 +131,13 @@ namespace l
           }
       } while(type != PACK_EOL && pixels_read < width);
 
+    const u64 leftover =
+      ((row_end_bits_ >= bs_.tell_bits()) ? (row_end_bits_ - bs_.tell_bits()) : 0);
     fmt::println("end: row={}; pixels={}; line_size={}; leftover={};\n",
                  row_,
                  pixels_read,
                  line_size,
-                 bs_.bits_to_32bit_boundary());
+                 leftover);
   }
 
   void
@@ -188,7 +196,7 @@ namespace l
 
             fmt::print("data: ");
             bs.seek(offset * BITS_PER_BYTE);
-            for(u64 i = offset; i < next_offset; i+=4)
+            for(u64 word_off = offset; word_off < next_offset; word_off += 4)
               {
                 u32 x = bs.read(BITS_PER_BYTE * 4);
                 fmt::print("{:08X} ",x);
@@ -198,7 +206,7 @@ namespace l
                          offset_width);
 
             bs.seek((offset * BITS_PER_BYTE) + offset_width);
-            unpack_row(row,bs,ccc);
+            unpack_row(row,bs,ccc,static_cast<u64>(next_offset) * BITS_PER_BYTE);
 
             offset = next_offset;
           }

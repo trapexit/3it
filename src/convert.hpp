@@ -69,7 +69,8 @@ namespace convert
                      const CelType &celtype,
                      ByteVec       &pdat,
                      PLUT          &plut,
-                     bool           allow_zero_transparency = true);
+                     bool           allow_zero_transparency = true,
+                     bool           optimize_slack          = true);
 
   bool bitmap_to_uncoded_unpacked_lrform_16bpp(const Bitmap &bitmap,
                                                ByteVec      &pdat,
@@ -84,10 +85,12 @@ namespace convert
 
   bool bitmap_to_uncoded_packed_linear_8bpp(const Bitmap &bitmap,
                                             ByteVec      &pdat,
-                                            bool          allow_zero_transparency = true);
+                                            bool          allow_zero_transparency = true,
+                                            bool          optimize_slack          = true);
   bool bitmap_to_uncoded_packed_linear_16bpp(const Bitmap &bitmap,
                                              ByteVec      &pdat,
-                                             bool          allow_zero_transparency = true);
+                                             bool          allow_zero_transparency = true,
+                                             bool          optimize_slack          = true);
 
   bool bitmap_to_coded_unpacked_linear_1bpp(const Bitmap &bitmap,
                                             ByteVec      &pdat,
@@ -117,27 +120,33 @@ namespace convert
   bool bitmap_to_coded_packed_linear_1bpp(const Bitmap &bitmap,
                                           ByteVec      &pdat,
                                           PLUT         &plut,
-                                          bool          allow_zero_transparency = true);
+                                          bool          allow_zero_transparency = true,
+                                          bool          optimize_slack          = true);
   bool bitmap_to_coded_packed_linear_2bpp(const Bitmap &bitmap,
                                           ByteVec      &pdat,
                                           PLUT         &plut,
-                                          bool          allow_zero_transparency = true);
+                                          bool          allow_zero_transparency = true,
+                                          bool          optimize_slack          = true);
   bool bitmap_to_coded_packed_linear_4bpp(const Bitmap &bitmap,
                                           ByteVec      &pdat,
                                           PLUT         &plut,
-                                          bool          allow_zero_transparency = true);
+                                          bool          allow_zero_transparency = true,
+                                          bool          optimize_slack          = true);
   bool bitmap_to_coded_packed_linear_6bpp(const Bitmap &bitmap,
                                           ByteVec      &pdat,
                                           PLUT         &plut,
-                                          bool          allow_zero_transparency = true);
+                                          bool          allow_zero_transparency = true,
+                                          bool          optimize_slack          = true);
   bool bitmap_to_coded_packed_linear_8bpp(const Bitmap &bitmap,
                                           ByteVec      &pdat,
                                           PLUT         &plut,
-                                          bool          allow_zero_transparency = true);
+                                          bool          allow_zero_transparency = true,
+                                          bool          optimize_slack          = true);
   bool bitmap_to_coded_packed_linear_16bpp(const Bitmap &bitmap,
                                            ByteVec      &pdat,
                                            PLUT         &plut,
-                                           bool          allow_zero_transparency = true);
+                                           bool          allow_zero_transparency = true,
+                                           bool          optimize_slack          = true);
 
   void uncoded_unpacked_linear_8bpp_to_bitmap(cPDAT   pdat,
                                               Bitmap &bitmap);

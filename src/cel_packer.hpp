@@ -31,10 +31,12 @@ namespace CelPacker
   pack(const Bitmap            &b_,
        const RGBA8888Converter &pc_,
        ByteVec                 &pdat_,
-       bool                     allow_zero_transparency_ = true);
+       bool                     allow_zero_transparency_ = true,
+       bool                     optimize_slack_          = true);
 
   bool
   pack_zero_transparency(const Bitmap            &b_,
                          const RGBA8888Converter &pc_,
-                         ByteVec                 &pdat_);
+                         ByteVec                 &pdat_,
+                         bool                     optimize_slack_ = true);
 }
