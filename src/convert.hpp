@@ -28,17 +28,21 @@
 #include <filesystem>
 
 
-union CelType
+struct CelType
 {
-  struct
-  {
-    u8 bpp:5;
-    u8 lrform:1;
-    u8 packed:1;
-    u8 coded:1;
-  };
+  u8   bpp    = 0;
+  bool lrform = false;
+  bool packed = false;
+  bool coded  = false;
 
-  u8 switchable;
+  constexpr u8
+  switchable() const
+  {
+    return static_cast<u8>(((coded  ? 1u : 0u) << 7) |
+                           ((packed ? 1u : 0u) << 6) |
+                           ((lrform ? 1u : 0u) << 5) |
+                           (bpp & 0x1Fu));
+  }
 };
 
 namespace convert

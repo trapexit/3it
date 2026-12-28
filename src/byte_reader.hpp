@@ -192,8 +192,8 @@ public:
     uint16_t v;
 
     _require(2);
-    v = ((_data[_idx+0] << 8) |
-         (_data[_idx+1] << 0));
+    v = static_cast<uint16_t>((static_cast<uint16_t>(_data[_idx+0]) << 8) |
+                              (static_cast<uint16_t>(_data[_idx+1]) << 0));
 
     _idx += 2;
 
@@ -206,8 +206,8 @@ public:
     uint16_t v;
 
     _require(2);
-    v = ((_data[_idx+1] << 8) |
-         (_data[_idx+0] << 0));
+    v = static_cast<uint16_t>((static_cast<uint16_t>(_data[_idx+1]) << 8) |
+                              (static_cast<uint16_t>(_data[_idx+0]) << 0));
 
     _idx += 2;
 
@@ -217,16 +217,11 @@ public:
   int32_t
   i24be()
   {
-    int32_t v;
+    uint32_t raw = u24be();
+    if(raw & 0x00800000u)
+      raw |= 0xFF000000u;
 
-    _require(3);
-    v = (((int8_t)_data[_idx+0] << 16) |
-         (_data[_idx+1] << 8) |
-         (_data[_idx+2] << 0));
-
-    _idx += 3;
-
-    return v;
+    return static_cast<int32_t>(raw);
   }
 
   uint32_t
@@ -235,9 +230,9 @@ public:
     uint32_t v;
 
     _require(3);
-    v = ((_data[_idx+0] << 16) |
-         (_data[_idx+1] <<  8) |
-         (_data[_idx+2] <<  0));
+    v = ((static_cast<uint32_t>(_data[_idx+0]) << 16) |
+         (static_cast<uint32_t>(_data[_idx+1]) <<  8) |
+         (static_cast<uint32_t>(_data[_idx+2]) <<  0));
 
     _idx += 3;
 
@@ -250,10 +245,10 @@ public:
     uint32_t v;
 
     _require(4);
-    v = ((_data[_idx+0] << 24) |
-         (_data[_idx+1] << 16) |
-         (_data[_idx+2] <<  8) |
-         (_data[_idx+3] <<  0));
+    v = ((static_cast<uint32_t>(_data[_idx+0]) << 24) |
+         (static_cast<uint32_t>(_data[_idx+1]) << 16) |
+         (static_cast<uint32_t>(_data[_idx+2]) <<  8) |
+         (static_cast<uint32_t>(_data[_idx+3]) <<  0));
 
     _idx += 4;
 
@@ -266,10 +261,10 @@ public:
     uint32_t v;
 
     _require(4);
-    v = ((_data[_idx+3] << 24) |
-         (_data[_idx+2] << 16) |
-         (_data[_idx+1] <<  8) |
-         (_data[_idx+0] <<  0));
+    v = ((static_cast<uint32_t>(_data[_idx+3]) << 24) |
+         (static_cast<uint32_t>(_data[_idx+2]) << 16) |
+         (static_cast<uint32_t>(_data[_idx+1]) <<  8) |
+         (static_cast<uint32_t>(_data[_idx+0]) <<  0));
 
     _idx += 4;
 

@@ -65,7 +65,7 @@ VecRW::_w(const void   *p_,
   std::uint8_t const *p = (std::uint8_t const*)p_;
 
   if((_idx + count_) > _vec->size())
-    _vec->resize(_vec->size() + count_);
+    _vec->resize(_idx + count_);
 
   rv = 0;
   for(uint64_t i = 0; i < count_; i++)

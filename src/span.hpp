@@ -15,12 +15,15 @@ public:
        const size_t  size_,
        const size_t  offset_ = 0)
     : _data(data_ + offset_),
-      _size(size_)
+      _size((offset_ <= size_) ? (size_ - offset_) : 0)
   {
   }
 
+  span(const span<T> &) = default;
+  span<T>& operator=(const span<T> &) = default;
+
   span(const span<T> &data_,
-       const size_t   offset_ = 0)
+       const size_t   offset_)
     : span(data_.data(),
            data_.size(),
            offset_)
@@ -36,8 +39,8 @@ public:
   }
 
   template<size_t N>
-  span(const std::array<T,N> &arr_,
-       const size_t           offset_ = 0)
+  span(std::array<T,N> &arr_,
+       const size_t     offset_ = 0)
     : span(arr_.data(),
            arr_.size(),
            offset_)
@@ -61,7 +64,7 @@ public:
   T&
   operator[](const size_t i_)
   {
-    return &_data[i_];
+    return _data[i_];
   }
 
   const
@@ -111,11 +114,14 @@ public:
     _off  = off_;
   }
 
+  cspan(const cspan<T> &) = default;
+  cspan<T>& operator=(const cspan<T> &) = default;
+
   cspan(const cspan<T> &data_,
-        const size_t    off_ = 0)
+        const size_t    off_)
   {
     _data = data_._data;
-    _size = data_._size - off_;
+    _size = ((off_ <= data_._size) ? (data_._size - off_) : 0);
     _off  = data_._off + off_;
   }
 
@@ -123,7 +129,7 @@ public:
         const size_t          off_ = 0)
   {
     _data = vec_.data();
-    _size = vec_.size() - off_;
+    _size = ((off_ <= vec_.size()) ? (vec_.size() - off_) : 0);
     _off  = off_;
   }
 
@@ -132,7 +138,7 @@ public:
         const size_t           off_ = 0)
   {
     _data = arr_.data();
-    _size = arr_.size() - off_;
+    _size = ((off_ <= arr_.size()) ? (arr_.size() - off_) : 0);
     _off  = off_;
   }
 
