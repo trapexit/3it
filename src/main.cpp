@@ -293,6 +293,11 @@ generate_to_cel_argparser(CLI::App       &app_,
     ->default_val(false)
     ->default_str("false")
     ->take_last();
+  subcmd->add_option("--allow-vflip",options_.allow_vflip)
+    ->description("Allow vertical flip in --find-smallest rotation with --auto-transform")
+    ->default_val(false)
+    ->default_str("false")
+    ->take_last();
   subcmd->add_option("--dual-pmode",options_.dual_pmode)
     ->description("Enable dual-PMODE PIXC palette expansion (6bpp 64-color & 8bpp AMV dual-DF)")
     ->default_val(false)
@@ -303,6 +308,21 @@ generate_to_cel_argparser(CLI::App       &app_,
     ->default_val("size")
     ->default_str("size")
     ->check(CLI::IsMember({"size","speed"}))
+    ->take_last();
+  subcmd->add_option("--auto-transform",options_.auto_transform)
+    ->description("Emit CCB matrix to draw rotated/flipped CELs upright")
+    ->default_val(false)
+    ->default_str("false")
+    ->take_last();
+  subcmd->add_option("--trim",options_.trim)
+    ->description("Crop fully transparent border margins and offset CCB X/Y")
+    ->default_val(false)
+    ->default_str("false")
+    ->take_last();
+  subcmd->add_option("--collapse-scale",options_.collapse_scale)
+    ->description("Collapse uniform pixel blocks and scale via CCB HDX/VDY")
+    ->default_val(false)
+    ->default_str("false")
     ->take_last();
   generate_ccb_flag_argparser(subcmd,options_.ccb_flags);
   generate_pre0_flag_argparser(subcmd,options_.pre0_flags);

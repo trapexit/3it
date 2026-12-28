@@ -103,6 +103,10 @@ public:
     bool        packed            = false;
     bool        write_plut        = true;
     bool        allow_lossy       = false;
+    bool        allow_vflip       = false;
+    bool        auto_transform    = false;
+    bool        trim              = false;
+    bool        collapse_scale    = false;
     bool        dual_pmode        = false;
     int         rotation          = 0;
     std::string find_smallest;

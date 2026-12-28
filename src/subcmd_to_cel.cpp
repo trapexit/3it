@@ -244,6 +244,272 @@ namespace l
   }
 
   static
+  Bitmap
+  crop_bitmap(const Bitmap &src_,
+              const size_t  x0_,
+              const size_t  y0_,
+              const size_t  w_,
+              const size_t  h_)
+  {
+    Bitmap dst(w_,h_);
+
+    for(size_t y = 0; y < h_; ++y)
+      for(size_t x = 0; x < w_; ++x)
+        *dst.xy(x,y) = *src_.xy(x0_ + x,y0_ + y);
+
+    dst.set("rotation",src_.get("rotation","0"));
+    if(src_.has("external-palette"))
+      dst.set("external-palette",src_.get("external-palette"));
+    if(src_.has("name"))
+      dst.set("name",src_.get("name"));
+    if(src_.has("index"))
+      dst.set("index",src_.get("index"));
+
+    return dst;
+  }
+
+  static
+  bool
+  trim_transparent_margins(const Bitmap &src_,
+                           Bitmap       &dst_,
+                           int          &crop_x_,
+                           int          &crop_y_)
+  {
+    size_t min_x = src_.w;
+    size_t min_y = src_.h;
+    size_t max_x = 0;
+    size_t max_y = 0;
+    bool found = false;
+
+    for(size_t y = 0; y < src_.h; ++y)
+      {
+        for(size_t x = 0; x < src_.w; ++x)
+          {
+            if(src_.xy(x,y)->a == 0)
+              continue;
+
+            found = true;
+            if(x < min_x) min_x = x;
+            if(x > max_x) max_x = x;
+            if(y < min_y) min_y = y;
+            if(y > max_y) max_y = y;
+          }
+      }
+
+    if(!found)
+      {
+        dst_ = l::crop_bitmap(src_,0,0,1,1);
+        crop_x_ = 0;
+        crop_y_ = 0;
+        return false;
+      }
+
+    dst_ = l::crop_bitmap(src_,min_x,min_y,(max_x - min_x + 1),(max_y - min_y + 1));
+    crop_x_ = static_cast<int>(min_x);
+    crop_y_ = static_cast<int>(min_y);
+    return true;
+  }
+
+  static
+  bool
+  same_rgb0555_or_alpha(const RGBA8888 *a_,
+                        const RGBA8888 *b_)
+  {
+    if((a_->a == 0) || (b_->a == 0))
+      return (a_->a == b_->a);
+
+    return (RGBA8888Converter::to_rgb0555(a_) == RGBA8888Converter::to_rgb0555(b_));
+  }
+
+  static
+  void
+  collapse_uniform_scale(const Bitmap &src_,
+                         Bitmap       &dst_,
+                         int          &kx_,
+                         int          &ky_)
+  {
+    std::vector<int> x_divs;
+    std::vector<int> y_divs;
+
+    for(int k = static_cast<int>(src_.w); k >= 1; --k)
+      if((src_.w % k) == 0)
+        x_divs.push_back(k);
+
+    for(int k = static_cast<int>(src_.h); k >= 1; --k)
+      if((src_.h % k) == 0)
+        y_divs.push_back(k);
+
+    kx_ = 1;
+    for(const int k : x_divs)
+      {
+        if(k == 1)
+          break;
+        bool ok = true;
+        for(size_t y = 0; (y < src_.h) && ok; ++y)
+          {
+            for(size_t bx = 0; (bx < src_.w) && ok; bx += k)
+              {
+                const RGBA8888 *ref = src_.xy(bx,y);
+                for(int dx = 1; dx < k; ++dx)
+                  {
+                    if(!l::same_rgb0555_or_alpha(ref,src_.xy(bx + dx,y)))
+                      {
+                        ok = false;
+                        break;
+                      }
+                  }
+              }
+          }
+        if(ok)
+          {
+            kx_ = k;
+            break;
+          }
+      }
+
+    ky_ = 1;
+    for(const int k : y_divs)
+      {
+        if(k == 1)
+          break;
+        bool ok = true;
+        for(size_t by = 0; (by < src_.h) && ok; by += k)
+          {
+            for(size_t x = 0; (x < src_.w) && ok; ++x)
+              {
+                const RGBA8888 *ref = src_.xy(x,by);
+                for(int dy = 1; dy < k; ++dy)
+                  {
+                    if(!l::same_rgb0555_or_alpha(ref,src_.xy(x,by + dy)))
+                      {
+                        ok = false;
+                        break;
+                      }
+                  }
+              }
+          }
+        if(ok)
+          {
+            ky_ = k;
+            break;
+          }
+      }
+
+    if((kx_ == 1) && (ky_ == 1))
+      {
+        dst_ = src_;
+        return;
+      }
+
+    const size_t nw = (src_.w / kx_);
+    const size_t nh = (src_.h / ky_);
+    Bitmap out(nw,nh);
+    for(size_t y = 0; y < nh; ++y)
+      for(size_t x = 0; x < nw; ++x)
+        *out.xy(x,y) = *src_.xy(x * kx_,y * ky_);
+
+    out.set("rotation",src_.get("rotation","0"));
+    if(src_.has("external-palette"))
+      out.set("external-palette",src_.get("external-palette"));
+    if(src_.has("name"))
+      out.set("name",src_.get("name"));
+    if(src_.has("index"))
+      out.set("index",src_.get("index"));
+
+    dst_ = out;
+  }
+
+  static
+  Bitmap
+  flip_bitmap_vertical(const Bitmap &src_)
+  {
+    Bitmap dst(src_.w,src_.h);
+
+    for(size_t y = 0; y < src_.h; ++y)
+      for(size_t x = 0; x < src_.w; ++x)
+        *dst.xy(x,y) = *src_.xy(x,src_.h - 1 - y);
+
+    dst.set("rotation","0");
+    if(src_.has("external-palette"))
+      dst.set("external-palette",src_.get("external-palette"));
+    if(src_.has("name"))
+      dst.set("name",src_.get("name"));
+    if(src_.has("index"))
+      dst.set("index",src_.get("index"));
+
+    return dst;
+  }
+
+  static
+  void
+  apply_transform(CelControlChunk &ccc_,
+                  const int        orig_w_,
+                  const int        orig_h_,
+                  const int        crop_x_,
+                  const int        crop_y_,
+                  const int        kx_,
+                  const int        ky_,
+                  const int        rotation_,
+                  const bool       vflip_,
+                  const bool       auto_transform_)
+  {
+    if(!auto_transform_)
+      {
+        const bool swap_axes = ((rotation_ == 90) || (rotation_ == 270));
+        ccc_.ccb_X   = (crop_x_ << 16);
+        ccc_.ccb_Y   = (crop_y_ << 16);
+        ccc_.ccb_hdx = ((swap_axes ? ky_ : kx_) * ONE_12_20);
+        ccc_.ccb_hdy = 0;
+        ccc_.ccb_vdx = 0;
+        ccc_.ccb_vdy = ((swap_axes ? kx_ : ky_) * ONE_16_16);
+        return;
+      }
+
+    switch(rotation_)
+      {
+      case 90:
+        ccc_.ccb_X   = (crop_x_ << 16);
+        ccc_.ccb_Y   = ((crop_y_ + orig_h_) << 16);
+        ccc_.ccb_hdx = 0;
+        ccc_.ccb_hdy = (-ky_ * ONE_12_20);
+        ccc_.ccb_vdx = (kx_ * ONE_16_16);
+        ccc_.ccb_vdy = 0;
+        break;
+      case 180:
+        ccc_.ccb_X   = ((crop_x_ + orig_w_) << 16);
+        ccc_.ccb_Y   = ((crop_y_ + orig_h_) << 16);
+        ccc_.ccb_hdx = (-kx_ * ONE_12_20);
+        ccc_.ccb_hdy = 0;
+        ccc_.ccb_vdx = 0;
+        ccc_.ccb_vdy = (-ky_ * ONE_16_16);
+        break;
+      case 270:
+        ccc_.ccb_X   = ((crop_x_ + orig_w_) << 16);
+        ccc_.ccb_Y   = (crop_y_ << 16);
+        ccc_.ccb_hdx = 0;
+        ccc_.ccb_hdy = (ky_ * ONE_12_20);
+        ccc_.ccb_vdx = (-kx_ * ONE_16_16);
+        ccc_.ccb_vdy = 0;
+        break;
+      default:
+        ccc_.ccb_X   = (crop_x_ << 16);
+        ccc_.ccb_Y   = (crop_y_ << 16);
+        ccc_.ccb_hdx = (kx_ * ONE_12_20);
+        ccc_.ccb_hdy = 0;
+        ccc_.ccb_vdx = 0;
+        ccc_.ccb_vdy = (ky_ * ONE_16_16);
+        break;
+      }
+
+    if(vflip_)
+      {
+        ccc_.ccb_Y   = (((2 * crop_y_) + orig_h_) << 16) - ccc_.ccb_Y;
+        ccc_.ccb_hdy = -ccc_.ccb_hdy;
+        ccc_.ccb_vdy = -ccc_.ccb_vdy;
+      }
+  }
+
+  static
   size_t
   candidate_total_size(const CelType &celtype_,
                        const ByteVec &pdat_,
@@ -437,7 +703,9 @@ namespace l
                          const bool allow_lossy_,
                          const bool prefer_speed_,
                          const bool allow_dual_pmode_,
-                         uint32_t  &custom_ppmpc_)
+                         const bool allow_vflip_,
+                         uint32_t  &custom_ppmpc_,
+                         bool      &used_vflip_)
   {
     CelType  tmp_celtype;
     PLUT     tmp_plut;
@@ -451,6 +719,7 @@ namespace l
     bool     best_zero_transparency = false;
     uint32_t tmp_ppmpc = 0;
     uint32_t best_ppmpc = 0;
+    bool     best_vflip = false;
     const bool has_transparent = bitmap_.has_transparent();
     const uint64_t transparent_px = (has_transparent ? l::count_transparent_pixels(bitmap_) : 0ULL);
     const bool rgb332_lossless = convert::is_lossless_rgb332_rep8(bitmap_);
@@ -458,64 +727,74 @@ namespace l
     std::array<bool,2>    packeds   = {false, true};
     std::array<bool,2>    codeds    = {false, true};
     std::array<uint8_t,6> bpps      = {1,2,4,6,8,16};
+    const int max_flip = (allow_vflip_ ? 2 : 1);
 
     best_celtype = tmp_celtype = celtype_;
     best_plut    = tmp_plut    = plut_;
     best_pdat    = tmp_pdat    = pdat_;
     best_bitmap  = bitmap_;
-    for(auto rotation : rotations)
+
+    const Bitmap orig_bitmap = bitmap_;
+
+    for(int flip = 0; flip < max_flip; ++flip)
       {
-        bitmap_.rotate_to(rotation);
+        Bitmap work = ((flip == 0) ? orig_bitmap : l::flip_bitmap_vertical(orig_bitmap));
 
-        for(const auto bpp : bpps)
+        for(auto rotation : rotations)
           {
-            for(const auto packed : packeds)
+            work.rotate_to(rotation);
+
+            for(const auto bpp : bpps)
               {
-                for(const auto coded : codeds)
+                for(const auto packed : packeds)
                   {
-                    if((bpp == 8) && !coded && !allow_lossy_ && !rgb332_lossless)
-                      continue;
-
-                    tmp_celtype.bpp    = bpp;
-                    tmp_celtype.lrform = false;
-                    tmp_celtype.packed = packed;
-                    tmp_celtype.coded  = coded;
-                    tmp_ppmpc          = 0;
-                    try
+                    for(const auto coded : codeds)
                       {
-                        tmp_zero_transparency = convert::bitmap_to_cel(bitmap_,
-                                                                       tmp_celtype,
-                                                                       tmp_pdat,
-                                                                       tmp_plut,
-                                                                       allow_zero_transparency_,
-                                                                       prefer_speed_,
-                                                                       &tmp_ppmpc,
-                                                                       false,
-                                                                       allow_dual_pmode_);
+                        if((bpp == 8) && !coded && !allow_lossy_ && !rgb332_lossless)
+                          continue;
+
+                        tmp_celtype.bpp    = bpp;
+                        tmp_celtype.lrform = false;
+                        tmp_celtype.packed = packed;
+                        tmp_celtype.coded  = coded;
+                        tmp_ppmpc          = 0;
+                        try
+                          {
+                            tmp_zero_transparency = convert::bitmap_to_cel(work,
+                                                                           tmp_celtype,
+                                                                           tmp_pdat,
+                                                                           tmp_plut,
+                                                                           allow_zero_transparency_,
+                                                                           prefer_speed_,
+                                                                           &tmp_ppmpc,
+                                                                           false,
+                                                                           allow_dual_pmode_);
+                          }
+                        catch(...)
+                          {
+                            continue;
+                          }
+
+                        if(!packed && has_transparent && !tmp_zero_transparency)
+                          continue;
+
+                        const uint64_t tmp_metric =
+                          (prefer_speed_ ?
+                           l::candidate_speed_cost(tmp_celtype,tmp_pdat,tmp_plut,work.h,transparent_px,tmp_zero_transparency,write_plut_) :
+                           static_cast<uint64_t>(l::candidate_total_size(tmp_celtype,tmp_pdat,tmp_plut,write_plut_)));
+
+                        if(!best_pdat.empty() && (tmp_metric >= best_metric))
+                          continue;
+
+                        best_celtype = tmp_celtype;
+                        best_pdat    = tmp_pdat;
+                        best_plut    = tmp_plut;
+                        best_bitmap  = work;
+                        best_metric  = tmp_metric;
+                        best_zero_transparency = tmp_zero_transparency;
+                        best_ppmpc   = tmp_ppmpc;
+                        best_vflip   = (flip != 0);
                       }
-                    catch(...)
-                      {
-                        continue;
-                      }
-
-                    if(!packed && has_transparent && !tmp_zero_transparency)
-                      continue;
-
-                    const uint64_t tmp_metric =
-                      (prefer_speed_ ?
-                       l::candidate_speed_cost(tmp_celtype,tmp_pdat,tmp_plut,bitmap_.h,transparent_px,tmp_zero_transparency,write_plut_) :
-                       static_cast<uint64_t>(l::candidate_total_size(tmp_celtype,tmp_pdat,tmp_plut,write_plut_)));
-
-                    if(!best_pdat.empty() && (tmp_metric >= best_metric))
-                      continue;
-
-                    best_celtype = tmp_celtype;
-                    best_pdat    = tmp_pdat;
-                    best_plut    = tmp_plut;
-                    best_bitmap  = bitmap_;
-                    best_metric  = tmp_metric;
-                    best_zero_transparency = tmp_zero_transparency;
-                    best_ppmpc   = tmp_ppmpc;
                   }
               }
           }
@@ -537,6 +816,7 @@ namespace l
     pdat_         = best_pdat;
     bitmap_       = best_bitmap;
     custom_ppmpc_ = best_ppmpc;
+    used_vflip_   = best_vflip;
     return best_zero_transparency;
   }
 
@@ -553,11 +833,25 @@ namespace l
     fs::path filepath;
     bool zero_transparency;
     uint32_t custom_ppmpc = 0;
-    const bool has_black = l::has_opaque_black(bitmap_);
+    bool used_vflip = false;
+    int crop_x = 0;
+    int crop_y = 0;
+    int kx = 1;
+    int ky = 1;
     const bool prefer_speed = (opts_.optimize == "speed");
     const bool allow_zero_transparency =
       ((opts_.ccb_flags.bgnd != Options::Flag::SET) &&
        (opts_.pre0_flags.bgnd != Options::Flag::SET));
+
+    if(opts_.trim)
+      l::trim_transparent_margins(bitmap_,bitmap_,crop_x,crop_y);
+
+    if(opts_.collapse_scale)
+      l::collapse_uniform_scale(bitmap_,bitmap_,kx,ky);
+
+    const int orig_w = static_cast<int>(bitmap_.w) * kx;
+    const int orig_h = static_cast<int>(bitmap_.h) * ky;
+    const bool has_black = l::has_opaque_black(bitmap_);
 
     celtype.bpp    = opts_.bpp;
     celtype.coded  = opts_.coded;
@@ -565,15 +859,27 @@ namespace l
     celtype.packed = opts_.packed;
 
     if(opts_.find_smallest.empty())
-      zero_transparency = convert::bitmap_to_cel(bitmap_,
-                                                 celtype,
-                                                 pdat,
-                                                 plut,
-                                                 allow_zero_transparency,
-                                                 prefer_speed,
-                                                 &custom_ppmpc,
-                                                 true,
-                                                 opts_.dual_pmode);
+      {
+        bitmap_.rotate_to(opts_.rotation);
+        if(opts_.lrform && (bitmap_.h & 0x1))
+          {
+            bitmap_.h--;
+            fmt::print(" - WARNING - LRFORM needs to be an even number of vertical lines"
+                       ": truncating from {} to {} lines\n",
+                       bitmap_.h + 1,
+                       bitmap_.h);
+          }
+
+        zero_transparency = convert::bitmap_to_cel(bitmap_,
+                                                   celtype,
+                                                   pdat,
+                                                   plut,
+                                                   allow_zero_transparency,
+                                                   prefer_speed,
+                                                   &custom_ppmpc,
+                                                   true,
+                                                   opts_.dual_pmode);
+      }
     else if(opts_.find_smallest == "regular")
       zero_transparency = l::find_smallest_regular(bitmap_,
                                                    celtype,
@@ -595,16 +901,32 @@ namespace l
                                                     opts_.allow_lossy,
                                                     prefer_speed,
                                                     opts_.dual_pmode,
-                                                    custom_ppmpc);
+                                                    (opts_.allow_vflip && opts_.auto_transform),
+                                                    custom_ppmpc,
+                                                    used_vflip);
     else
       throw std::runtime_error("Unknown request");
 
     if(pdat.empty())
       return;
 
+    int rot = 0;
+    sscanf(bitmap_.get("rotation","0").c_str(),"%d",&rot);
+
     l::populate_ccc(celtype,bitmap_.w,bitmap_.h,custom_ppmpc,ccc);
     if((custom_ppmpc != 0) && has_black && (opts_.ccb_flags.noblk == Options::Flag::DEFAULT))
       ccc.ccb_Flags |= CCB_NOBLK;
+
+    l::apply_transform(ccc,
+                       orig_w,
+                       orig_h,
+                       crop_x,
+                       crop_y,
+                       kx,
+                       ky,
+                       rot,
+                       used_vflip,
+                       opts_.auto_transform);
 
     l::modify_ccb_flags(opts_.ccb_flags,ccc);
     l::modify_pre0_flags(opts_.pre0_flags,ccc);
@@ -683,17 +1005,6 @@ namespace l
 
     for(auto &bitmap : bitmaps)
       {
-        bitmap.rotate_to(opts_.rotation);
-
-        if(opts_.lrform && (bitmap.h & 0x1))
-          {
-            bitmap.h--;
-            fmt::print(" - WARNING - LRFORM needs to be an even number of vertical lines"
-                       ": truncating from {} to {} lines\n",
-                       bitmap.h + 1,
-                       bitmap.h);
-          }
-
         if(!opts_.external_palette.empty())
           bitmap.set("external-palette",opts_.external_palette.string());
 
