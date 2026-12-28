@@ -25,14 +25,26 @@ RGBA8888Converter::RGBA8888Converter(const int   bpp_,
                                      const PLUT &plut_)
   : _bpp(bpp_),
     _coded(true),
-    _plut(&plut_)
+    _plut(&plut_),
+    _amv8_map(nullptr)
+{
+}
+
+RGBA8888Converter::RGBA8888Converter(const int                                    bpp_,
+                                     const PLUT                                  &plut_,
+                                     const std::unordered_map<uint16_t, uint8_t> *amv8_map_)
+  : _bpp(bpp_),
+    _coded(true),
+    _plut(&plut_),
+    _amv8_map(amv8_map_)
 {
 }
 
 RGBA8888Converter::RGBA8888Converter(const int bpp_)
   : _bpp(bpp_),
     _coded(false),
-    _plut(nullptr)
+    _plut(nullptr),
+    _amv8_map(nullptr)
 {
 }
 
@@ -98,6 +110,9 @@ RGBA8888Converter::convert(const uint8_t *p_) const
       uint16_t c;
 
       c = to_rgb0555(p_);
+
+      if(_amv8_map != nullptr)
+        return _amv8_map->at(c);
 
       return _plut->lookup(c);
     }

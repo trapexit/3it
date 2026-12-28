@@ -30,6 +30,7 @@ private:
   u8   _pluta;
   PLUT _plut;
   u32  _pixc;
+  u32  _ccb_flags;
 
 public:
   size_t
@@ -55,11 +56,12 @@ public:
     _n    = sizeof(RGBA8888);
     _idx  = 0;
 
-    _bpp   = bpp_;
-    _coded = false;
-    _rep8  = rep8_;
-    _pluta = 0;
-    _pixc  = PPMP_OPAQUE;
+    _bpp       = bpp_;
+    _coded     = false;
+    _rep8      = rep8_;
+    _pluta     = 0;
+    _pixc      = PPMP_OPAQUE;
+    _ccb_flags = 0;
   }
 
   void
@@ -67,7 +69,8 @@ public:
         const PLUT &plut_,
         const u8    pluta_,
         const u8    bpp_,
-        const u32   pixc_ = PPMP_OPAQUE)
+        const u32   pixc_      = PPMP_OPAQUE,
+        const u32   ccb_flags_ = 0)
   {
     _data = (u8*)b_.d.get();
     _w    = b_.w;
@@ -75,12 +78,27 @@ public:
     _n    = sizeof(RGBA8888);
     _idx  = 0;
 
-    _bpp   = bpp_;
-    _coded = true;
-    _rep8  = false;
-    _pluta = pluta_;
-    _plut  = plut_;
-    _pixc  = pixc_;
+    _bpp       = bpp_;
+    _coded     = true;
+    _rep8      = false;
+    _pluta     = pluta_;
+    _plut      = plut_;
+    _pixc      = pixc_;
+    _ccb_flags = ccb_flags_;
+  }
+
+  bool
+  select_pmode(const bool pixel_pmode_bit_,
+               const u16  raw_plut_entry_) const
+  {
+    const u32 pover = (_ccb_flags & CCB_POVER_MASK);
+    if(pover == PMODE_ZERO)
+      return false;
+    if(pover == PMODE_ONE)
+      return true;
+    if(_ccb_flags & CCB_PLUTPOS)
+      return ((raw_plut_entry_ & 0x8000) != 0);
+    return pixel_pmode_bit_;
   }
 
   void
@@ -303,11 +321,45 @@ public:
   void
   write_6bpp(u32 p_)
   {
-    u16 p;
+    const u16 raw = _plut.at(p_ & 0x1F);
+    u16 rgb = (raw & 0x7FFF);
+    const bool use_p1 = select_pmode((p_ & 0x20) != 0,raw);
+    const u16 half = (use_p1 ?
+                      static_cast<u16>((_pixc >> 16) & 0xFFFF) :
+                      static_cast<u16>(_pixc & 0xFFFF));
 
-    p = _plut.at(p_ & 0x1F);
+    if((half != 0x1F00) &&
+       ((half & PPMPC_1S_MASK) == 0) &&
+       ((half & PPMPC_MS_MASK) == PPMPC_MS_CCB))
+      {
+        const u32 mf = (((half & PPMPC_MF_MASK) >> PPMPC_MF_SHIFT) + 1u);
+        const u32 df_bits = ((half & PPMPC_DF_MASK) >> PPMPC_DF_SHIFT);
+        const u32 df_shift = ((df_bits == 0) ? 4u : df_bits);
+        const u32 s2 = ((half & PPMPC_2S_MASK) >> PPMPC_2S_SHIFT);
+        const u32 av = ((half & PPMPC_AV_MASK) >> PPMPC_AV_SHIFT);
+        const u32 d2 = (half & PPMPC_2D_MASK);
 
-    write_uncoded_16bpp(p);
+        auto eval_ch = [&](u32 c_) -> u32
+        {
+          u32 v = ((c_ * mf) >> df_shift);
+          if(s2 == 3u)
+            {
+              const u32 sf2 = (av >> 3);
+              if(sf2 <= 2u)
+                v += (c_ >> sf2);
+            }
+          if(d2)
+            v >>= 1;
+          return ((v > 31u) ? 31u : v);
+        };
+
+        const u32 r = eval_ch((rgb >> 10) & 0x1F);
+        const u32 g = eval_ch((rgb >>  5) & 0x1F);
+        const u32 b = eval_ch((rgb >>  0) & 0x1F);
+        rgb = static_cast<u16>((r << 10) | (g << 5) | b);
+      }
+
+    write_uncoded_16bpp(rgb);
   }
 
   void

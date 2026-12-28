@@ -22,12 +22,16 @@
 #include "rgba8888.hpp"
 
 #include <cstdint>
+#include <unordered_map>
 
 class RGBA8888Converter
 {
 public:
   RGBA8888Converter(const int   bpp,
                     const PLUT &plut);
+  RGBA8888Converter(const int                                    bpp,
+                    const PLUT                                  &plut,
+                    const std::unordered_map<uint16_t, uint8_t> *amv8_map);
   RGBA8888Converter(const int bpp);
 
 public:
@@ -47,4 +51,5 @@ private:
   int  _bpp;
   bool _coded;
   const PLUT *_plut;
+  const std::unordered_map<uint16_t, uint8_t> *_amv8_map;
 };
