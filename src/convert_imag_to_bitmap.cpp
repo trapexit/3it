@@ -286,15 +286,15 @@ namespace
       throw fmt::exception("VDL chunk contains no records");
     if(count > height_)
       throw fmt::exception("VDL record count {} exceeds image height {}",count,height_);
-    if(count > ((std::numeric_limits<size_t>::max() - 4) /
-                A_VDL_RECORD_SIZE))
+    if(size_t(count) > ((std::numeric_limits<size_t>::max() - 4) /
+                        A_VDL_RECORD_SIZE))
       throw fmt::exception("VDL record count is too large: {}",count);
 
     expected_size = 4 + (size_t(count) * A_VDL_RECORD_SIZE);
     if(vdl_.size() == expected_size)
       record_size = A_VDL_RECORD_SIZE;
-    else if((count <= ((std::numeric_limits<size_t>::max() - 4) /
-                       SDK_VDL_RECORD_SIZE)) &&
+    else if((size_t(count) <= ((std::numeric_limits<size_t>::max() - 4) /
+                               SDK_VDL_RECORD_SIZE)) &&
             (vdl_.size() ==
              (4 + (size_t(count) * SDK_VDL_RECORD_SIZE))))
       record_size = SDK_VDL_RECORD_SIZE;

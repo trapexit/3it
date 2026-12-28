@@ -58,6 +58,8 @@ public:
     return *this;
   }
 
+  ChunkID(const ChunkID&) = default;
+
   ChunkID&
   operator=(const ChunkID &v_)
   {

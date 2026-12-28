@@ -19,7 +19,7 @@ The version and tag come from src/version.hpp (for example, 1.8.0).
 Environment:
   REMOTE   Git remote whose push URL selects the repository (default: origin)
 
-Requires git, make, awk, Docker (for make release), and authenticated GitHub CLI.
+Requires git, make, awk, Zig (see make zig-venv), and authenticated GitHub CLI.
 Tracked changes and untracked build inputs must be committed first.
 Existing local or remote tags are reused only when they match the source commit;
 tags are never overwritten.
@@ -32,7 +32,7 @@ check_source()
         || fail 'Commit tracked changes before releasing.'
     untracked=$(git ls-files --others -- \
         'src/*.c' 'src/*.cpp' 'src/*.h' 'src/*.hpp' 'src/fmt/*.h' \
-        Makefile Makefile.base buildtools tools/release-to-github) \
+        Makefile Makefile.base tools/release-to-github) \
         || fail 'Could not inspect untracked build inputs.'
     [ -z "$untracked" ] || fail "Commit untracked build inputs before releasing:
 $untracked"
@@ -110,7 +110,7 @@ main()
     fi
 
     printf 'Building %s from %s for %s...\n' "$tag" "$commit" "$repo"
-    make clean && make release || fail 'Build failed; no tag was created.'
+    make release || fail 'Build failed; no tag was created.'
     check_source
     [ "$(git rev-parse --verify HEAD)" = "$commit" ] \
         || fail 'HEAD changed during the build; no tag was created.'

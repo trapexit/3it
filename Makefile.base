@@ -1,15 +1,15 @@
-DOCKERMAKE=buildtools/docker-make
-
 JOBS := $(shell nproc)
-PUID := $(shell id -u)
-PGID := $(shell id -g)
-
 OUTPUT = build/$(EXE)
 
 TOOL_PREFIX := $(if $(strip $(COMPILER_PREFIX)),$(strip $(COMPILER_PREFIX))-)
 CC    = $(TOOL_PREFIX)gcc
 CXX   = $(TOOL_PREFIX)g++
 STRIP = $(TOOL_PREFIX)strip
+
+PYTHON ?= python3
+ZIG_VENV ?= .venv
+SYSTEM_ZIG := $(shell command -v zig 2>/dev/null)
+ZIG ?= $(if $(SYSTEM_ZIG),$(SYSTEM_ZIG),$(abspath $(ZIG_VENV))/bin/python-zig)
 
 ifeq ($(NOLTO),1)
 LTO :=
@@ -18,7 +18,13 @@ LTO := -flto
 endif
 
 ifeq ($(NDEBUG),1)
-OPT := -O3 $(LTO) -static
+OPT := -O3 $(LTO) -ffunction-sections -fdata-sections
+ifeq ($(filter %-macos %-macos-none,$(TARGET)),)
+OPT += -static
+LDFLAGS += -Wl,--gc-sections -Wl,--strip-all
+else
+LDFLAGS += -Wl,-dead_strip -Wl,-S -Wl,-x
+endif
 else
 OPT := -Og -ggdb
 endif
@@ -42,12 +48,13 @@ DEPS  = $(OBJS:.o=.d)
 
 all: $(OUTPUT)
 
-$(OUTPUT): builddir $(OBJS)
+$(OUTPUT): $(OBJS) | $(BUILDDIR)
 	$(CXX) $(CXXFLAGS) -o $(OUTPUT) $(OBJS) $(LDFLAGS)
+
+$(OBJS): | $(BUILDDIR)
 
 strip: $(OUTPUT)
 	$(STRIP) --strip-all $(OUTPUT) || true
-	llvm-strip -x --strip-unneeded $(OUTPUT) || true
 
 $(BUILDDIR)/%.c.o: src/%.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
@@ -58,32 +65,65 @@ $(BUILDDIR)/%.cpp.o: src/%.cpp
 clean:
 	rm -rfv build/
 
-builddir:
-	mkdir -p $(BUILDDIR)
+$(BUILDDIR):
+	mkdir -p $@
+
+zig-venv:
+ifneq ($(SYSTEM_ZIG),)
+	@echo "Using system Zig: $(SYSTEM_ZIG)"
+else
+	$(PYTHON) -m venv "$(ZIG_VENV)"
+	"$(ZIG_VENV)/bin/python" -m pip install "ziglang==0.16.0"
+endif
 
 x64-linux:
-	$(DOCKERMAKE) NDEBUG=1 -j$(JOBS) strip CXX="zig c++ -target x86_64-linux-musl" TARGET="x86_64-linux-musl" EXE="3it-x64-linux" PLATFORM="x86_64-linux-musl"
-
-x64-windows:
-	$(DOCKERMAKE) NDEBUG=1 -j$(JOBS) strip CXX="zig c++ -target x86_64-windows-gnu" TARGET="x86_64-windows-gnu.exe" EXE="3it-x64-windows.exe" PLATFORM="x86_64-windows-gnu"
+	$(MAKE) NDEBUG=1 -j$(JOBS) \
+		CC="$(ZIG) cc -target x86_64-linux-musl" \
+		CXX="$(ZIG) c++ -target x86_64-linux-musl" \
+		STRIP="$(ZIG) llvm-strip" \
+		TARGET="x86_64-linux-musl" \
+		EXE="3it-x64-linux" \
+		PLATFORM="x86_64-linux-musl"
 
 aarch64-linux:
-	$(DOCKERMAKE) NDEBUG=1 -j$(JOBS) strip CXX="zig c++ -target aarch64-linux-musl" TARGET="aarch64-linux-musl" EXE="3it-aarch64-linux" PLATFORM="aarch64-linux-musl"
+	$(MAKE) NDEBUG=1 -j$(JOBS) \
+		CC="$(ZIG) cc -target aarch64-linux-musl" \
+		CXX="$(ZIG) c++ -target aarch64-linux-musl" \
+		STRIP="$(ZIG) llvm-strip" \
+		TARGET="aarch64-linux-musl" \
+		EXE="3it-aarch64-linux" \
+		PLATFORM="aarch64-linux-musl"
+
+x64-windows:
+	$(MAKE) NDEBUG=1 NOLTO=1 -j$(JOBS) \
+		CC="$(ZIG) cc -target x86_64-windows-gnu" \
+		CXX="$(ZIG) c++ -target x86_64-windows-gnu" \
+		STRIP="$(ZIG) llvm-strip" \
+		TARGET="x86_64-windows-gnu.exe" \
+		EXE="3it-x64-windows.exe" \
+		PLATFORM="x86_64-windows-gnu"
 
 aarch64-macos:
-	$(DOCKERMAKE) NDEBUG=1 -j$(JOBS) NOLTO=1 strip CXX="zig c++ -target aarch64-macos-none" TARGET="aarch64-macos-none" EXE="3it-aarch64-macos" PLATFORM="aarch64-macos-none"
-
-build-builder:
-	buildtools/build-builder
-
-builder: build-builder
+	$(MAKE) NDEBUG=1 NOLTO=1 -j$(JOBS) \
+		CC="$(ZIG) cc -target aarch64-macos" \
+		CXX="$(ZIG) c++ -target aarch64-macos" \
+		STRIP="$(ZIG) llvm-strip" \
+		TARGET="aarch64-macos" \
+		EXE="3it-aarch64-macos" \
+		PLATFORM="aarch64-macos"
 
 test: $(OUTPUT)
 	python3 tests/run_tests.py $(OUTPUT)
 
-release: build-builder x64-linux x64-windows aarch64-linux aarch64-macos
+release:
+	@"$(ZIG)" version >/dev/null 2>&1 || { \
+		echo "Zig not found; run 'make zig-venv' first." >&2; \
+		exit 1; \
+	}
+	$(MAKE) clean
+	$(MAKE) x64-linux aarch64-linux x64-windows aarch64-macos
 
 
-.PHONY: all strip clean builddir test builder build-builder release x64-linux x64-windows aarch64-linux aarch64-macos
+.PHONY: all strip clean builddir test zig-venv release x64-linux aarch64-linux x64-windows aarch64-macos
 
 -include $(DEPS)
