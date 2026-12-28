@@ -966,11 +966,97 @@ CelPacker::pack_zero_transparency(const Bitmap            &b_,
   return true;
 }
 
+static
+u32
+read_pdat_bits(const ByteVec &pdat_,
+               const size_t   bit_pos_,
+               const u32      nbits_)
+{
+  u32 val = 0;
+
+  for(u32 i = 0; i < nbits_; ++i)
+    {
+      const size_t p = (bit_pos_ + i);
+      val = ((val << 1) | ((pdat_[p >> 3] >> (7 - (p & 7))) & 1u));
+    }
+
+  return val;
+}
+
+uint64_t
+CelPacker::estimate_madam_cost(const ByteVec &pdat_,
+                               const uint32_t bpp_,
+                               const uint32_t h_,
+                               const bool     zero_transparency_)
+{
+  if(pdat_.empty())
+    return std::numeric_limits<uint64_t>::max();
+
+  const u32 off_w = ((bpp_ <= 6) ? 8u : 16u);
+  const size_t total_bits = (pdat_.size() * 8u);
+  size_t byte_off = 0;
+  uint64_t packets = 0;
+  uint64_t lit_zeros = 0;
+
+  for(uint32_t r = 0; r < h_; ++r)
+    {
+      if((byte_off * 8u + off_w) > total_bits)
+        break;
+      const u32 row_words = (::read_pdat_bits(pdat_,byte_off * 8u,off_w) + 2u);
+      const size_t next_off = (byte_off + (static_cast<size_t>(row_words) * 4u));
+      const size_t row_end_bits = std::min(total_bits,next_off * 8u);
+      size_t bp = (byte_off * 8u + off_w);
+
+      while((bp + 2u) <= row_end_bits)
+        {
+          const u32 type = ::read_pdat_bits(pdat_,bp,2u);
+          bp += 2u;
+          ++packets;
+
+          if(type == PACK_EOL)
+            break;
+
+          if((bp + 6u) > row_end_bits)
+            break;
+          const u32 count = (::read_pdat_bits(pdat_,bp,6u) + 1u);
+          bp += 6u;
+
+          if(type == PACK_LITERAL)
+            {
+              for(u32 k = 0; (k < count) && ((bp + bpp_) <= row_end_bits); ++k)
+                {
+                  const u32 px = ::read_pdat_bits(pdat_,bp,bpp_);
+                  bp += bpp_;
+                  if(zero_transparency_ && (px == 0))
+                    ++lit_zeros;
+                }
+            }
+          else if(type == PACK_PACKED)
+            {
+              if((bp + bpp_) > row_end_bits)
+                break;
+              const u32 px = ::read_pdat_bits(pdat_,bp,bpp_);
+              bp += bpp_;
+              if(zero_transparency_ && (px == 0))
+                lit_zeros += count;
+            }
+        }
+
+      byte_off = next_off;
+    }
+
+  // Calibrated to Sanyo TRY hardware benchmarks (B2/B3/B4):
+  // ~125 ns/word DRAM fetch + ~27 ns/packet decode + ~22 ns/pixel BGND=0 vs PACK_TRANSPARENT.
+  const uint64_t words = (pdat_.size() / 4u);
+  return ((words * 125ULL) + (packets * 27ULL) + (lit_zeros * 22ULL));
+}
+
 bool
 CelPacker::pack(const Bitmap            &b_,
                 const RGBA8888Converter &pc_,
                 ByteVec                 &pdat_,
                 const bool               allow_zero_transparency_,
+                const bool               prefer_speed_,
                 const bool               optimize_slack_)
 {
   const bool try_zero =
@@ -990,7 +1076,20 @@ CelPacker::pack(const Bitmap            &b_,
   ::pack_with_mode(b_,pc_,false,false,regular_pdat);
   ::pack_with_mode(b_,pc_,true,false,zero_pdat);
 
-  const bool use_zero = (zero_pdat.size() < regular_pdat.size());
+  bool use_zero = false;
+  if(prefer_speed_)
+    {
+      const uint64_t reg_cost =
+        CelPacker::estimate_madam_cost(regular_pdat,pc_.bpp(),b_.h,false);
+      const uint64_t zero_cost =
+        CelPacker::estimate_madam_cost(zero_pdat,pc_.bpp(),b_.h,true);
+      use_zero = (zero_cost < reg_cost);
+    }
+  else
+    {
+      use_zero = (zero_pdat.size() < regular_pdat.size());
+    }
+
   if(optimize_slack_)
     ::pack_with_mode(b_,pc_,use_zero,true,pdat_);
   else
