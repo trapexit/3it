@@ -681,8 +681,16 @@ convert::to_bitmap(cspan<u8>  data_,
     case FILE_ID_PNG:
     case FILE_ID_JPG:
     case FILE_ID_GIF:
-      bitmaps_.emplace_back();
-      stbi_load(data_,bitmaps_.back());
+    case FILE_ID_PSD:
+    case FILE_ID_PIC:
+    case FILE_ID_PNM:
+    case FILE_ID_HDR:
+    case FILE_ID_TGA:
+      {
+        Bitmap b;
+        stbi_load(data_,b);
+        bitmaps_.emplace_back(std::move(b));
+      }
       break;
     case FILE_ID_NFS_SHPM:
       convert::nfs_shpm_to_bitmap(data_,bitmaps_);
@@ -694,10 +702,10 @@ convert::to_bitmap(cspan<u8>  data_,
       throw std::runtime_error("unknown image type");
     }
 
-  unsigned i = 0;
-  unsigned const width = (std::floor(std::log10(bitmaps_.size())) + 1);
   if(bitmaps_.size() > 1)
     {
+      unsigned i = 0;
+      unsigned const width = (std::floor(std::log10(bitmaps_.size())) + 1);
       for(auto &bitmap : bitmaps_)
         bitmap.set("index",fmt::format("{:0{}}",i++,width));
     }
