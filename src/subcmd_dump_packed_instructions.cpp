@@ -19,6 +19,7 @@
 #include "bits_and_bytes.hpp"
 #include "bitstream.hpp"
 #include "bpp.hpp"
+#include "byte_reader.hpp"
 #include "cel_control_chunk.hpp"
 #include "chunk_reader.hpp"
 #include "fmt.hpp"
@@ -175,8 +176,22 @@ namespace l
         if(chunk.id() != CHUNK_PDAT)
           continue;
 
+        if(!ccc)
+          throw std::runtime_error("PDAT chunk precedes CCB chunk");
+
+        const u32 pre_bytes = (ccc.ccbpre() ? 0u : 4u);
+        if(chunk.data_size() < pre_bytes)
+          throw fmt::exception("PDAT chunk too small for preamble: {} < {}",
+                               chunk.data_size(),pre_bytes);
+        if(!ccc.ccbpre())
+          {
+            ByteReader br;
+            br.reset(chunk.data(),pre_bytes);
+            ccc.ccb_PRE0 = br.u32be();
+          }
+
         u32 offset_width;
-        BitStreamReader bs(chunk.data(),chunk.data_size());
+        BitStreamReader bs(chunk.data() + pre_bytes,chunk.data_size() - pre_bytes);
 
         offset = 0;
         offset_width = l::calc_offset_width(ccc.bpp());

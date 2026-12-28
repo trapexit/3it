@@ -57,11 +57,21 @@ write_ccc(FileRW                &f_,
 
 static
 void
-write_pdat(FileRW        &f_,
-           const ByteVec &pdat_)
+write_pdat(FileRW                &f_,
+           const CelControlChunk &ccc_,
+           const ByteVec         &pdat_)
 {
+  const uint32_t pre_bytes =
+    (ccc_.ccbpre() ? 0u : (ccc_.packed() ? 4u : 8u));
+
   f_.u32be(CHUNK_PDAT);
-  f_.u32be(CHUNK_HDR_SIZE + pdat_.size());
+  f_.u32be(CHUNK_HDR_SIZE + pre_bytes + pdat_.size());
+  if(!ccc_.ccbpre())
+    {
+      f_.u32be(ccc_.ccb_PRE0);
+      if(ccc_.unpacked())
+        f_.u32be(ccc_.ccb_PRE1);
+    }
   f_.w(pdat_);
 }
 
@@ -110,7 +120,7 @@ WriteFile::cel(const std::filesystem::path &filepath_,
                             "failed to open "+filepath_.string());
 
   write_ccc(f,ccc_);
-  write_pdat(f,pdat_);
+  write_pdat(f,ccc_,pdat_);
   write_plut(f,ccc_,plut_);
 
   if(f.error())
@@ -135,7 +145,7 @@ WriteFile::cels(const std::filesystem::path &filepath_,
   for(const auto &e : entries_)
     {
       write_ccc(f,e.ccc);
-      write_pdat(f,e.pdat);
+      write_pdat(f,e.ccc,e.pdat);
       write_plut(f,e.ccc,e.plut);
     }
 

@@ -214,7 +214,9 @@ namespace convert
   void coded_packed_linear_16bpp_to_bitmap(cPDAT       pdat,
                                            const PLUT &plut,
                                            const u8    pluta,
-                                           Bitmap     &bitmap);
+                                           Bitmap     &bitmap,
+                                           const u32   pixc      = 0x1F001F00,
+                                           const u32   ccb_flags = 0);
 
   void coded_unpacked_linear_1bpp_to_bitmap(cPDAT       pdat,
                                             const PLUT &plut,
@@ -243,5 +245,7 @@ namespace convert
   void coded_unpacked_linear_16bpp_to_bitmap(cPDAT       pdat,
                                              const PLUT &plut,
                                              const u8    pluta,
-                                             Bitmap     &bitmap);
+                                             Bitmap     &bitmap,
+                                             const u32   pixc      = 0x1F001F00,
+                                             const u32   ccb_flags = 0);
 }

@@ -566,8 +566,10 @@ namespace l
 
     for(const auto &e : entries_)
       {
+        const size_t pre_bytes =
+          (e.ccc.ccbpre() ? 0 : (e.ccc.packed() ? 4 : 8));
         total += sizeof(CelControlChunk);
-        total += (CHUNK_HDR_SIZE + e.pdat.size());
+        total += (CHUNK_HDR_SIZE + pre_bytes + e.pdat.size());
         if(write_plut_ &&
            e.ccc.coded() &&
            (e.ccc.ccb_Flags & CCB_LDPLUT) &&
