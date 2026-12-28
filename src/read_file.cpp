@@ -30,10 +30,32 @@ void
 ReadFile::read(std::istream &is_,
                ByteVec      &data_)
 {
-  is_.unsetf(std::ios::skipws);
-  data_.insert(data_.begin(),
-               std::istream_iterator<uint8_t>(is_),
-               std::istream_iterator<uint8_t>());
+  data_.clear();
+
+  const std::streampos start = is_.tellg();
+  if(start != std::streampos(-1))
+    {
+      is_.seekg(0,std::ios::end);
+      const std::streampos end = is_.tellg();
+      if((end != std::streampos(-1)) && (end >= start))
+        {
+          const size_t size = static_cast<size_t>(end - start);
+          is_.seekg(start,std::ios::beg);
+          data_.resize(size);
+          if(size > 0)
+            {
+              is_.read(reinterpret_cast<char*>(data_.data()),
+                       static_cast<std::streamsize>(size));
+              data_.resize(static_cast<size_t>(is_.gcount()));
+            }
+          return;
+        }
+      is_.clear();
+      is_.seekg(start,std::ios::beg);
+    }
+
+  data_.assign(std::istreambuf_iterator<char>(is_),
+               std::istreambuf_iterator<char>());
 }
 
 void

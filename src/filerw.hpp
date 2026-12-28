@@ -33,10 +33,13 @@ class FileRW : public DataRW
 {
 private:
   FILE *_file;
+  bool  _io_err;
 
 public:
   FileRW();
   ~FileRW();
+  FileRW(const FileRW &) = delete;
+  FileRW& operator=(const FileRW &) = delete;
 
 public:
   bool eof() const;
@@ -53,8 +56,8 @@ public:
            char const *mode);
   int open(std::string const &filepath,
            std::string const &mode);
-  int open(std::filesystem::path &filepath,
-           std::string const     &mode);
+  int open(std::filesystem::path const &filepath,
+           std::string const           &mode);
   int open_write_trunc(std::string const &filepath);
   int open_write_trunc(std::filesystem::path const &filepath);
 

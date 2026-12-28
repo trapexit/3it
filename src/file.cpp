@@ -2,6 +2,8 @@
 
 #include "byteswap.hpp"
 
+#include <cerrno>
+
 
 File::File()
   : _file(nullptr),
@@ -10,10 +12,25 @@ File::File()
 
 }
 
+File::~File()
+{
+  if(_file)
+    {
+      fclose(_file);
+      _file = nullptr;
+    }
+}
+
 void
 File::open(const std::filesystem::path &filepath_,
            const char                  *mode_)
 {
+  if(_file)
+    {
+      fclose(_file);
+      _file = nullptr;
+    }
+
   _file = fopen(filepath_.string().c_str(),mode_);
   if((_file == NULL) || (ferror(_file) != 0))
     throw std::system_error(errno,std::system_category(),"failed to open "+filepath_.string());
@@ -23,8 +40,12 @@ void
 File::close()
 {
   if(_file)
-    fclose(_file);
-  _file = nullptr;
+    {
+      FILE *fp = _file;
+      _file = nullptr;
+      if(fclose(fp) != 0)
+        throw std::system_error(errno,std::system_category(),"failed to close file");
+    }
 }
 
 void
@@ -43,7 +64,14 @@ size_t
 File::write(const void   *ptr_,
             const size_t  size_)
 {
-  return fwrite(ptr_,1,size_,_file);
+  if(_file == nullptr)
+    throw std::system_error(EBADF,std::system_category(),"write on closed file");
+
+  const size_t written = fwrite(ptr_,1,size_,_file);
+  if(written != size_)
+    throw std::system_error((errno ? errno : EIO),std::system_category(),"failed to write file");
+
+  return written;
 }
 
 size_t
@@ -85,7 +113,14 @@ int
 File::seek(long offset_,
            int  whence_)
 {
-  return fseek(_file,offset_,whence_);
+  if(_file == nullptr)
+    throw std::system_error(EBADF,std::system_category(),"seek on closed file");
+
+  const int rv = fseek(_file,offset_,whence_);
+  if(rv != 0)
+    throw std::system_error(errno,std::system_category(),"failed to seek file");
+
+  return rv;
 }
 
 bool

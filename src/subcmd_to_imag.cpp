@@ -137,6 +137,12 @@ namespace l
           }
 
         f.w(encoded);
+        if(f.error() || (f.close() < 0))
+          {
+            fmt::print(" - ERROR - {}: failed writing file\n",output_filepath);
+            success = false;
+            continue;
+          }
 
         if((encoding.mode == convert::ImagMode::V480) ||
            (encoding.mode == convert::ImagMode::V480_VDL) ||
