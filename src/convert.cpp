@@ -738,11 +738,13 @@ convert::to_bitmap(const fs::path &filepath_,
   if(data.empty())
     throw fmt::exception("file empty: {}",filepath_);
 
+  const size_t start_idx = bitmaps_.size();
+
   convert::to_bitmap(data,bitmaps_);
 
-  for(auto &bitmap : bitmaps_)
+  for(size_t i = start_idx; i < bitmaps_.size(); i++)
     {
-      bitmap.set("filename",filepath_.filename().stem().string());
+      bitmaps_[i].set("filename",filepath_.filename().stem().string());
     }
 }
 
