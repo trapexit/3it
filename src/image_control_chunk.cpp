@@ -4,6 +4,9 @@
 
 #include "byteswap.hpp"
 #include "chunk_ids.hpp"
+#include "fmt.hpp"
+
+#include <cstring>
 
 
 std::string
@@ -56,7 +59,7 @@ ImageControlChunk::hvformat_str() const
     case 0:
       return "0555";
     case 1:
-      return "0544h";
+      return "0554h";
     case 2:
       return "0554v";
     case 3:
@@ -87,10 +90,10 @@ ImageControlChunk::pixelorder_str() const
 ImageControlChunk&
 ImageControlChunk::operator=(const Chunk &chunk_)
 {
-  const ImageControlChunk *imag;
+  if(chunk_.size() != sizeof(ImageControlChunk))
+    throw fmt::exception("invalid IMAG chunk size: {}",chunk_.size());
 
-  imag = (const ImageControlChunk*)chunk_.base();
-  *this = *imag;
+  std::memcpy(static_cast<void*>(this),chunk_.base(),sizeof(ImageControlChunk));
   byteswap_if_little_endian();
 
   return *this;

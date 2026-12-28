@@ -50,10 +50,10 @@ namespace l
 
     ChunkReader::chunkify(data,chunks);
 
-    offset = 0;
     for(uint32_t i = 0; i < chunks.size(); i++)
       {
         const auto &chunk = chunks[i];
+        offset = static_cast<uint32_t>(chunk.base() - data.data());
         fmt::print(" - chunk:\n"
                    "   - num: {}\n"
                    "   - id: {}\n"
@@ -64,7 +64,6 @@ namespace l
                    chunk.idstr(),
                    chunk.size(),
                    offset);
-        offset += chunk.size();
       }
   }
 }

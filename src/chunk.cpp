@@ -18,11 +18,13 @@
 
 #include "byteswap.hpp"
 #include "chunk.hpp"
+#include "chunk_sizes.hpp"
 
 #include "fmt.hpp"
 
 #include <cctype>
 #include <cstddef>
+#include <cstring>
 
 
 const
@@ -35,11 +37,10 @@ Chunk::base() const
 uint32_t
 Chunk::id(cspan<uint8_t> chunk_)
 {
-  const uint32_t *p;
-
-  p = (const uint32_t*)chunk_.data();
-
-  return ::byteswap_if_little_endian(p[0]);
+  return ((static_cast<uint32_t>(chunk_[0]) << 24) |
+          (static_cast<uint32_t>(chunk_[1]) << 16) |
+          (static_cast<uint32_t>(chunk_[2]) <<  8) |
+          (static_cast<uint32_t>(chunk_[3]) <<  0));
 }
 
 uint32_t
@@ -51,9 +52,14 @@ Chunk::id() const
 std::string
 Chunk::idstr(const uint32_t chunk_)
 {
-  cspan<uint8_t> chunk((const uint8_t*)&chunk_,sizeof(chunk_));
+  std::string s;
 
-  return Chunk::idstr(chunk);
+  s += static_cast<char>((chunk_ >> 24) & 0xFF);
+  s += static_cast<char>((chunk_ >> 16) & 0xFF);
+  s += static_cast<char>((chunk_ >>  8) & 0xFF);
+  s += static_cast<char>((chunk_ >>  0) & 0xFF);
+
+  return s;
 }
 
 std::string
@@ -78,11 +84,10 @@ Chunk::idstr() const
 uint32_t
 Chunk::size(cspan<uint8_t> chunk_)
 {
-  const uint32_t *p;
-
-  p = (const uint32_t*)chunk_.data();
-
-  return byteswap_if_little_endian(p[1]);
+  return ((static_cast<uint32_t>(chunk_[4]) << 24) |
+          (static_cast<uint32_t>(chunk_[5]) << 16) |
+          (static_cast<uint32_t>(chunk_[6]) <<  8) |
+          (static_cast<uint32_t>(chunk_[7]) <<  0));
 }
 
 uint32_t
@@ -95,7 +100,7 @@ const
 uint8_t*
 Chunk::data(cspan<uint8_t> chunk_)
 {
-  return &chunk_[sizeof(uint32_t) + sizeof(uint32_t)];
+  return &chunk_[CHUNK_HDR_SIZE];
 }
 
 const
@@ -108,7 +113,7 @@ Chunk::data() const
 uint32_t
 Chunk::data_size(cspan<uint8_t> chunk_)
 {
-  return (Chunk::size(chunk_) - sizeof(uint32_t) - sizeof(uint32_t));
+  return (Chunk::size(chunk_) - CHUNK_HDR_SIZE);
 }
 
 uint32_t
@@ -120,11 +125,13 @@ Chunk::data_size() const
 Chunk&
 Chunk::operator=(cspan<uint8_t> data_)
 {
-  size_t size;
+  if(!validate(data_).empty())
+    {
+      _chunk = cspan<uint8_t>();
+      return *this;
+    }
 
-  validate(data_);
-
-  size = Chunk::size(data_);
+  const size_t size = Chunk::size(data_);
   _chunk = cspan<uint8_t>(data_.data(),size);
 
   return *this;
@@ -135,7 +142,7 @@ Chunk::validate(cspan<uint8_t> chunk_)
 {
   uint32_t size;
 
-  if(chunk_.size() < (sizeof(uint32_t) + sizeof(uint32_t)))
+  if(chunk_.size() < CHUNK_HDR_SIZE)
     return fmt::format("invalid chunk size - {} bytes",chunk_.size());
 
   if(!isprint(chunk_[0]) ||
@@ -150,6 +157,8 @@ Chunk::validate(cspan<uint8_t> chunk_)
                        (isprint(chunk_[3]) ? chunk_[3] : '?'));
 
   size = Chunk::size(chunk_);
+  if(size < CHUNK_HDR_SIZE)
+    return fmt::format("invalid chunk size - {} < {}",size,CHUNK_HDR_SIZE);
   if(chunk_.size() < size)
     return fmt::format("invalid chunk size - less than buffer size - {} < {}",chunk_.size(),size);
   if(size > (1024 * 1024 * 64))

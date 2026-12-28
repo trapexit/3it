@@ -28,6 +28,8 @@
 
 #include "types_ints.h"
 
+#include <cstring>
+
 
 CelControlChunk::CelControlChunk()
   : id(),
@@ -64,10 +66,10 @@ CelControlChunk::operator bool() const
 CelControlChunk&
 CelControlChunk::operator=(const Chunk &chunk_)
 {
-  const CelControlChunk *ccb;
+  if(chunk_.size() != sizeof(CelControlChunk))
+    throw fmt::exception("invalid CCB chunk size: {}",chunk_.size());
 
-  ccb = (const CelControlChunk*)chunk_.base();
-  *this = *ccb;
+  std::memcpy(static_cast<void*>(this),chunk_.base(),sizeof(CelControlChunk));
   byteswap_if_little_endian();
 
   return *this;
@@ -145,7 +147,7 @@ CelControlChunk::bpp(const u32 bpp_)
       v = PRE0_BPP_16;
       break;
     default:
-      abort();
+      throw fmt::exception("invalid CEL bpp: {}",bpp_);
     }
 
   ccb_PRE0 = ((ccb_PRE0 & ~PRE0_BPP_MASK) | (v << PRE0_BPP_SHIFT));
@@ -178,8 +180,7 @@ CelControlChunk::pdv() const
       return 16;
     }
 
-  abort();
-  return 0;
+  throw fmt::exception("invalid PPMPC DF field: {:#06x}",ccb_PPMPC);
 }
 
 bool
