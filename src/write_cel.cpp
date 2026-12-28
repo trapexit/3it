@@ -19,10 +19,13 @@
 #include "write_cel.hpp"
 
 #include "bytevec.hpp"
+#include "ccb_flags.hpp"
 #include "cel_control_chunk.hpp"
 #include "chunk_ids.hpp"
 #include "chunk_sizes.hpp"
 #include "filerw.hpp"
+
+#include <algorithm>
 
 
 static
@@ -72,11 +75,12 @@ write_plut(FileRW                &f_,
   // LoadCel/ParseCel. As a result it can lead to issues if the PLUT
   // data is not at least equal to the data to be loaded.
   // https://3dodev.com/documentation/development/opera/pf25/ppgfldr/ggsfldr/gpgfldr/5gpgh
-  if(ccc_.coded() && !plut_.empty())
+  if(ccc_.coded() && (ccc_.ccb_Flags & CCB_LDPLUT) && !plut_.empty())
     {
       uint32_t size;
 
-      size = plut_.min_size(ccc_.bpp());
+      size = std::max<uint32_t>(static_cast<uint32_t>(plut_.size()),
+                                static_cast<uint32_t>(plut_.min_size(ccc_.bpp())));
 
       f_.u32be(CHUNK_PLUT);
       f_.u32be(CHUNK_HDR_SIZE +

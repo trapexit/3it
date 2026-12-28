@@ -124,6 +124,8 @@ namespace l
     ccc_.ccb_Flags |= CCB_LDPPMP;
     ccc_.ccb_Flags |= CCB_CCBPRE;
     ccc_.ccb_Flags |= CCB_YOXY;
+    ccc_.ccb_Flags |= CCB_ACSC;
+    ccc_.ccb_Flags |= CCB_ALSC;
     ccc_.ccb_Flags |= CCB_ACW;
     ccc_.ccb_Flags |= CCB_ACCW;
     ccc_.ccb_Flags |= CCB_ACE;
@@ -137,11 +139,15 @@ namespace l
     ccc_.ccb_hdx = ONE_12_20;
     ccc_.ccb_vdy = ONE_16_16;
 
-    ccc_.ccb_PPMPC |= PPMP_OPAQUE;
+    ccc_.ccb_PPMPC = PPMP_OPAQUE;
 
     ccc_.bpp(celtype_.bpp);
     if(!celtype_.coded)
-      ccc_.ccb_PRE0 |= PRE0_UNCODED;
+      {
+        ccc_.ccb_PRE0 |= PRE0_UNCODED;
+        if(celtype_.bpp == 8)
+          ccc_.ccb_PRE0 |= PRE0_REP8;
+      }
 
     if(celtype_.lrform)
       ccc_.ccb_PRE0 |= (((h_/2) - PRE0_VCNT_PREFETCH) << PRE0_VCNT_SHIFT);

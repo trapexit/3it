@@ -43,6 +43,8 @@
 
 #include "fmt.hpp"
 
+#include <algorithm>
+#include <bitset>
 #include <cstddef>
 #include <optional>
 
@@ -71,11 +73,9 @@ resize_pdat(const size_t  w_,
             const size_t  bpp_,
             ByteVec      &pdat_)
 {
-  size_t size;
+  const size_t row_bits = std::max<size_t>(round_up(w_ * bpp_,32),2 * BITS_PER_WORD);
 
-  size = ((round_up(w_ * bpp_,32) * h_) / 8);
-
-  pdat_.resize(size);
+  pdat_.resize((row_bits / BITS_PER_BYTE) * h_);
 }
 
 static
@@ -99,6 +99,34 @@ coded_colors(int bpp_)
 }
 
 static
+u32
+count_rgb0555_colors(const Bitmap &bitmap_)
+{
+  std::bitset<32768> seen;
+  u32 colors = 0;
+
+  for(size_t y = 0; y < bitmap_.h; ++y)
+    {
+      for(size_t x = 0; x < bitmap_.w; ++x)
+        {
+          const RGBA8888 *p = bitmap_.xy(x,y);
+
+          if(p->a == 0)
+            continue;
+
+          const u16 rgb = (RGBA8888Converter::to_rgb0555(p) & 0x7FFF);
+          if(!seen.test(rgb))
+            {
+              seen.set(rgb);
+              ++colors;
+            }
+        }
+    }
+
+  return colors;
+}
+
+static
 void
 check_coded_colors(const Bitmap &bitmap_,
                    const int     bpp_)
@@ -106,7 +134,7 @@ check_coded_colors(const Bitmap &bitmap_,
   u32 colors;
   u32 max_colors;
 
-  colors = bitmap_.color_count();
+  colors = ::count_rgb0555_colors(bitmap_);
   max_colors = ::coded_colors(bpp_);
   if(colors > max_colors)
     throw fmt::exception("input image has {} colors, more than the {} coded colors ({}bpp) possible",
@@ -173,7 +201,7 @@ to_bitmap(CelControlChunk &ccc_,
       convert::uncoded_unpacked_lrform_16bpp_to_bitmap(pdat_,b_);
       break;
     case UNCODED_PACKED_LINEAR_8BPP:
-      convert::uncoded_packed_linear_8bpp_to_bitmap(pdat_,b_);
+      convert::uncoded_packed_linear_8bpp_to_bitmap(pdat_,b_,ccc_.rep8());
       break;
     case UNCODED_PACKED_LINEAR_16BPP:
       convert::uncoded_packed_linear_16bpp_to_bitmap(pdat_,b_);
@@ -228,8 +256,6 @@ to_bitmap(CelControlChunk &ccc_,
 
   if(!ccc_.bgnd())
     b_.make_transparent(Bitmap::Color::BLACK);
-  else if(ccc_.noblk())
-    b_.replace_color(Bitmap::Color::BLACK,Bitmap::Color::NOTBLACK);
 }
 
 static
@@ -253,6 +279,28 @@ get_cel_file_plut(cspan<u8> data_)
   return {};
 }
 
+static
+void
+overlay_hw_plut(const Chunk           &chunk_,
+                const CelControlChunk &ccc_,
+                PLUT                  &hw_plut_)
+{
+  if(hw_plut_.size() < 32)
+    hw_plut_.resize(32,0);
+
+  if(ccc_ && !(ccc_.ccb_Flags & CCB_LDPLUT))
+    return;
+
+  PLUT loaded;
+  loaded = chunk_;
+
+  const size_t dma_cap =
+    ((ccc_ && (ccc_.bpp() > 0)) ? hw_plut_.min_size(ccc_.bpp()) : 32);
+  const size_t count = std::min<size_t>({size_t(32),loaded.size(),dma_cap});
+  for(size_t i = 0; i < count; ++i)
+    hw_plut_[i] = loaded[i];
+}
+
 void
 convert::cel_to_bitmap(cspan<u8>       data_,
                        std::vector<Bitmap> &bitmaps_)
@@ -262,6 +310,7 @@ convert::cel_to_bitmap(cspan<u8>       data_,
   cPDAT pdat;
   PLUT plut;
 
+  plut.assign(32,0);
   ChunkReader::chunkify(data_,chunks);
 
   for(const auto &chunk : chunks)
@@ -278,7 +327,6 @@ convert::cel_to_bitmap(cspan<u8>       data_,
 
             ccc  = chunk;
             pdat = cPDAT();
-            plut = PLUT();
           }
           break;
         case CHUNK_PDAT:
@@ -297,7 +345,7 @@ convert::cel_to_bitmap(cspan<u8>       data_,
           }
           break;
         case CHUNK_PLUT:
-          plut = chunk;
+          ::overlay_hw_plut(chunk,ccc,plut);
           break;
         case CHUNK_ANIM:
           break;
@@ -336,6 +384,7 @@ convert::anim_to_bitmap(cspan<u8>       data_,
   CelControlChunk ccc;
   PLUT plut;
 
+  plut.assign(32,0);
   ChunkReader::chunkify(data_,chunks);
 
   for(auto &chunk : chunks)
@@ -353,7 +402,7 @@ convert::anim_to_bitmap(cspan<u8>       data_,
           }
           break;
         case CHUNK_PLUT:
-          plut = chunk;
+          ::overlay_hw_plut(chunk,ccc,plut);
           break;
         case CHUNK_ANIM:
           break;
@@ -477,6 +526,8 @@ convert::bitmap_to_uncoded_unpacked_linear_8bpp(const Bitmap &bitmap_,
 
   for(size_t y = 0; y < h; y++)
     {
+      const size_t row_start = pdat_.size();
+
       for(size_t x = 0; x < w; x++)
         {
           const RGBA8888 *p = bitmap_.xy(x,y);
@@ -488,6 +539,8 @@ convert::bitmap_to_uncoded_unpacked_linear_8bpp(const Bitmap &bitmap_,
         }
 
       pdat.skip_to_4byte_boundary();
+      while((pdat_.size() - row_start) < (2 * BYTES_PER_WORD))
+        pdat.u8(0);
     }
 }
 
@@ -506,6 +559,8 @@ convert::bitmap_to_uncoded_unpacked_linear_16bpp(const Bitmap &bitmap_,
 
   for(int y = 0; y < h; y++)
     {
+      const size_t row_start = pdat_.size();
+
       for(int x = 0; x < w; x++)
         {
           const RGBA8888 *p = bitmap_.xy(x,y);
@@ -516,6 +571,8 @@ convert::bitmap_to_uncoded_unpacked_linear_16bpp(const Bitmap &bitmap_,
         }
 
       pdat.skip_to_4byte_boundary();
+      while((pdat_.size() - row_start) < (2 * BYTES_PER_WORD))
+        pdat.u8(0);
     }
 }
 
@@ -861,6 +918,8 @@ convert::uncoded_unpacked_linear_8bpp_to_bitmap(cPDAT   pdat_,
   pw.reset(bitmap_);
   for(size_t y = 0; y < bitmap_.h; y++)
     {
+      const size_t row_start = br.tell();
+
       for(size_t x = 0; x < bitmap_.w; x++)
         {
           u32 p;
@@ -871,6 +930,8 @@ convert::uncoded_unpacked_linear_8bpp_to_bitmap(cPDAT   pdat_,
         }
 
       br.skip_to_4byte_boundary();
+      if((br.tell() - row_start) < (2 * BYTES_PER_WORD))
+        br.seek(row_start + (2 * BYTES_PER_WORD));
     }
 }
 
@@ -885,6 +946,8 @@ convert::uncoded_unpacked_linear_rep8_8bpp_to_bitmap(cPDAT   pdat_,
   pw.reset(bitmap_);
   for(size_t y = 0; y < bitmap_.h; y++)
     {
+      const size_t row_start = br.tell();
+
       for(size_t x = 0; x < bitmap_.w; x++)
         {
           u32 p;
@@ -895,6 +958,8 @@ convert::uncoded_unpacked_linear_rep8_8bpp_to_bitmap(cPDAT   pdat_,
         }
 
       br.skip_to_4byte_boundary();
+      if((br.tell() - row_start) < (2 * BYTES_PER_WORD))
+        br.seek(row_start + (2 * BYTES_PER_WORD));
     }
 }
 
@@ -909,6 +974,8 @@ convert::uncoded_unpacked_linear_16bpp_to_bitmap(cPDAT   pdat_,
   pw.reset(bitmap_);
   for(size_t y = 0; y < bitmap_.h; y++)
     {
+      const size_t row_start = br.tell();
+
       for(size_t x = 0; x < bitmap_.w; x++)
         {
           u32 p;
@@ -919,6 +986,8 @@ convert::uncoded_unpacked_linear_16bpp_to_bitmap(cPDAT   pdat_,
         }
 
       br.skip_to_4byte_boundary();
+      if((br.tell() - row_start) < (2 * BYTES_PER_WORD))
+        br.seek(row_start + (2 * BYTES_PER_WORD));
     }
 }
 
@@ -997,7 +1066,8 @@ static
 void
 uncoded_packed_linear_Xbpp_to_bitmap(cPDAT        pdat_,
                                      Bitmap      &bitmap_,
-                                     const u32    bpp_)
+                                     const u32    bpp_,
+                                     const bool   rep8_ = false)
 {
   PixelWriter pw;
   std::size_t offset;
@@ -1006,7 +1076,7 @@ uncoded_packed_linear_Xbpp_to_bitmap(cPDAT        pdat_,
 
   offset = 0;
   offset_width = ::calc_offset_width(bpp_);
-  pw.reset(bitmap_,bpp_);
+  pw.reset(bitmap_,bpp_,rep8_);
   for(size_t y = 0; y < bitmap_.h; y++)
     {
       if((offset * BITS_PER_BYTE) >= bs.size())
@@ -1030,10 +1100,11 @@ convert::uncoded_packed_linear_16bpp_to_bitmap(cPDAT   pdat_,
 }
 
 void
-convert::uncoded_packed_linear_8bpp_to_bitmap(cPDAT   pdat_,
-                                              Bitmap &bitmap_)
+convert::uncoded_packed_linear_8bpp_to_bitmap(cPDAT      pdat_,
+                                              Bitmap    &bitmap_,
+                                              const bool rep8_)
 {
-  ::uncoded_packed_linear_Xbpp_to_bitmap(pdat_,bitmap_,BPP_8);
+  ::uncoded_packed_linear_Xbpp_to_bitmap(pdat_,bitmap_,BPP_8,rep8_);
 }
 
 static
@@ -1165,6 +1236,8 @@ coded_unpacked_linear_to_bitmap(const u32  bpp_,
   pw.reset(bitmap_,plut_,pluta_,bpp_);
   for(size_t y = 0; y < bitmap_.h; y++)
     {
+      const u64 row_start = bs.tell();
+
       for(size_t x = 0; x < bitmap_.w; x++)
         {
           p = bs.read(bpp_);
@@ -1173,6 +1246,8 @@ coded_unpacked_linear_to_bitmap(const u32  bpp_,
         }
 
       bs.skip_to_32bit_boundary();
+      if((bs.tell() - row_start) < (2 * BITS_PER_WORD))
+        bs.seek(row_start + (2 * BITS_PER_WORD));
     }
 }
 
@@ -1226,6 +1301,8 @@ convert::coded_unpacked_linear_8bpp_to_bitmap(cPDAT          pdat_,
   pw.init(bitmap_,plut_,pdv_);
   for(size_t y = 0; y < bitmap_.h; y++)
     {
+      const u64 row_start = bs.tell();
+
       for(size_t x = 0; x < bitmap_.w; x++)
         {
           p = bs.read(bpp);
@@ -1234,6 +1311,8 @@ convert::coded_unpacked_linear_8bpp_to_bitmap(cPDAT          pdat_,
         }
 
       bs.skip_to_32bit_boundary();
+      if((bs.tell() - row_start) < (2 * BITS_PER_WORD))
+        bs.seek(row_start + (2 * BITS_PER_WORD));
     }
 }
 

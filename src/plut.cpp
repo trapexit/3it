@@ -41,9 +41,8 @@ PLUT::min_size(const int bpp_) const
   switch(bpp_)
     {
     case BPP_1:
-      return 2;
     case BPP_2:
-      return 4;
+      return 8;
     case BPP_4:
       return 16;
     case BPP_6:
@@ -100,7 +99,7 @@ closest(const PLUT     &plut_,
       closest_idx = i;
     }
 
-  return plut_[closest_idx];
+  return closest_idx;
 }
 
 int
