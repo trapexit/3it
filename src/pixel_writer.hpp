@@ -272,8 +272,12 @@ public:
 
     b  = ((rgb_ << 6) & 0xE0);
     b |= ((b & 0x80) >> 2);
-    b |= ((b & 0x80) >> 4);
     b |= ((b & 0x40) >> 2);
+    b |= ((b & 0x40) >> 3);
+
+    r = scale_u5_to_u8(r >> 3);
+    g = scale_u5_to_u8(g >> 3);
+    b = scale_u5_to_u8(b >> 3);
 
     write_rgb(r,g,b);
   }
@@ -291,7 +295,7 @@ public:
   write_8bpp(u32 p_)
   {
     if(_coded)
-      abort();
+      write_uncoded_16bpp(_plut.at(p_ & 0x1F));
     else
       write_uncoded_8bpp(p_);
   }
@@ -311,7 +315,7 @@ public:
   {
     u16 p;
 
-    p = _plut.at((p_ & 0x0F) | (_pluta & 0x10));
+    p = _plut.at((p_ & 0x0F) | ((_pluta << 1) & 0x10));
 
     write_uncoded_16bpp(p);
   }
@@ -321,7 +325,7 @@ public:
   {
     u16 p;
 
-    p = _plut.at((p_ & 0x03) | (_pluta & 0x1C));
+    p = _plut.at((p_ & 0x03) | ((_pluta << 1) & 0x1C));
 
     write_uncoded_16bpp(p);
   }
@@ -331,7 +335,7 @@ public:
   {
     u16 p;
 
-    p = _plut.at((p_ & 0x01) | (_pluta & 0x1E));
+    p = _plut.at((p_ & 0x01) | ((_pluta << 1) & 0x1E));
 
     write_uncoded_16bpp(p);
   }

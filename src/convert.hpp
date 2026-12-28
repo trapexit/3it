@@ -139,7 +139,8 @@ namespace convert
                                                Bitmap &bitmap);
 
   void uncoded_packed_linear_8bpp_to_bitmap(cPDAT   pdat,
-                                            Bitmap &bitmap);
+                                            Bitmap &bitmap,
+                                            bool    rep8 = false);
   void uncoded_packed_linear_16bpp_to_bitmap(cPDAT   pdat,
                                              Bitmap &bitmap);
 
