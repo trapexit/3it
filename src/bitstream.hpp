@@ -1,13 +1,15 @@
 #pragma once
 
-#include "CLI11.hpp"
 #include "bits_and_bytes.hpp"
 #include "span.hpp"
 
 #include "types_ints.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
+#include <stdexcept>
+#include <vector>
 
 
 class BitStreamReader
@@ -166,6 +168,9 @@ public:
   {
     u64 val = 0;
 
+    if((idx_ > _size) || (bits_ > (_size - idx_)))
+      throw std::runtime_error("attempted out of bound read in BitStreamReader");
+
     for(u64 i = idx_; i < (idx_ + bits_); i++)
       val = ((val << 1) | ((_data[i >> 3] >> (7 - (i & 7))) & 1));
 
@@ -175,7 +180,7 @@ public:
   u64
   read(const u64 bits_)
   {
-    u32 v;
+    u64 v;
 
     v = read(_idx,bits_);
     _idx += bits_;

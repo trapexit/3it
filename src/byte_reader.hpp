@@ -3,14 +3,22 @@
 #include "span.hpp"
 
 #include <cstddef>
+#include <stdexcept>
 
 
 class ByteReader
 {
 private:
-  const uint8_t *_data;
-  size_t         _size;
-  size_t         _idx;
+  const uint8_t *_data = nullptr;
+  size_t         _size = 0;
+  size_t         _idx  = 0;
+
+  void
+  _require(const size_t count_) const
+  {
+    if((_idx > _size) || (count_ > (_size - _idx)))
+      throw std::runtime_error("attempted out of bound read in ByteReader");
+  }
 
 public:
   ByteReader&
@@ -52,6 +60,9 @@ public:
   ByteReader&
   rewind(const size_t bytes_)
   {
+    if(bytes_ > _idx)
+      throw std::runtime_error("attempted underflow rewind in ByteReader");
+
     return seek(_idx - bytes_);
   }
 
@@ -96,6 +107,7 @@ public:
   read(uint8_t      *d_,
        const size_t  count_)
   {
+    _require(count_);
     for(size_t i = 0; i < count_; i++)
       *d_++ = _data[_idx++];
 
@@ -106,6 +118,7 @@ public:
   read(char         *d_,
        const size_t  count_)
   {
+    _require(count_);
     for(size_t i = 0; i < count_; i++)
       *d_++ = _data[_idx++];
 
@@ -163,6 +176,7 @@ public:
   uint8_t
   u8()
   {
+    _require(1);
     return _data[_idx++];
   }
 
@@ -177,6 +191,7 @@ public:
   {
     uint16_t v;
 
+    _require(2);
     v = ((_data[_idx+0] << 8) |
          (_data[_idx+1] << 0));
 
@@ -190,6 +205,7 @@ public:
   {
     uint16_t v;
 
+    _require(2);
     v = ((_data[_idx+1] << 8) |
          (_data[_idx+0] << 0));
 
@@ -203,6 +219,7 @@ public:
   {
     int32_t v;
 
+    _require(3);
     v = (((int8_t)_data[_idx+0] << 16) |
          (_data[_idx+1] << 8) |
          (_data[_idx+2] << 0));
@@ -217,6 +234,7 @@ public:
   {
     uint32_t v;
 
+    _require(3);
     v = ((_data[_idx+0] << 16) |
          (_data[_idx+1] <<  8) |
          (_data[_idx+2] <<  0));
@@ -231,6 +249,7 @@ public:
   {
     uint32_t v;
 
+    _require(4);
     v = ((_data[_idx+0] << 24) |
          (_data[_idx+1] << 16) |
          (_data[_idx+2] <<  8) |
@@ -246,6 +265,7 @@ public:
   {
     uint32_t v;
 
+    _require(4);
     v = ((_data[_idx+3] << 24) |
          (_data[_idx+2] << 16) |
          (_data[_idx+1] <<  8) |
@@ -259,12 +279,13 @@ public:
 public:
   operator cspan<uint8_t>() const
   {
-    return cspan<uint8_t>(_data,_size,_idx);
+    return span();
   }
 
   cspan<uint8_t>
   span() const
   {
-    return cspan<uint8_t>(_data,_size,_idx);
+    const size_t rem = ((_idx <= _size) ? (_size - _idx) : 0);
+    return cspan<uint8_t>(_data,rem,_idx);
   }
 };

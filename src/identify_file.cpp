@@ -34,6 +34,9 @@ IdentifyFile::identify(cspan<uint8_t> data_)
   if(type != FILE_ID_UNKNOWN)
     return type;
 
+  if(data_.size() < 4)
+    return FILE_ID_UNKNOWN;
+
   type = CHAR4LITERAL(data_[0],data_[1],data_[2],data_[3]);
   switch(type)
     {
@@ -48,7 +51,7 @@ IdentifyFile::identify(cspan<uint8_t> data_)
       break;
     }
 
-  if(!memcmp(&data_[0],"\x01""APPSCRN",8))
+  if((data_.size() >= 8) && !memcmp(&data_[0],"\x01""APPSCRN",8))
     return FILE_ID_3DO_BANNER;
 
   if(data_.size() == (320 * 240 * 2))

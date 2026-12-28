@@ -60,12 +60,19 @@ PLUT::operator=(const Chunk &chunk_)
   uint32_t count;
   ByteReader br;
 
+  if(chunk_.data_size() < sizeof(uint32_t))
+    throw fmt::exception("PLUT chunk is truncated: {} bytes",chunk_.data_size());
+
   br.reset(chunk_.data(),
-           chunk_.size());
+           chunk_.data_size());
 
   clear();
 
   count = br.u32be();
+  if(count > ((chunk_.data_size() - sizeof(uint32_t)) / sizeof(uint16_t)))
+    throw fmt::exception("PLUT entry count {} exceeds chunk data size {}",
+                         count,chunk_.data_size());
+
   for(uint32_t i = 0; i < count; i++)
     push_back(br.u16be());
 
