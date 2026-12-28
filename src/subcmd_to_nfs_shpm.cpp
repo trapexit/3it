@@ -69,8 +69,9 @@ namespace l
         std::string name;
 
         name = bitmaps_[i].name_or_guess();
+        name.resize(4,' ');
 
-        f.write(name.c_str(),4);
+        f.write(name.data(),4);
         f.write(offset);
         offset += 16 + pdats_[i].size();
       }
@@ -108,8 +109,13 @@ SubCmd::to_nfs_shpm(const Options::ToNFSSHPM &opts_)
   for(const auto &filepath : opts_.filepaths)
     convert::to_bitmap(filepath,bitmaps);
 
-  for(const auto &bitmap : bitmaps)
+  for(auto &bitmap : bitmaps)
     {
+      if((bitmap.w > 0xFFFF) || (bitmap.h > 0xFFFF))
+        throw fmt::exception("bitmap dimensions {}x{} exceed NFS SHPM 16-bit limit",
+                             bitmap.w,bitmap.h);
+
+      bitmap.replace_color(opts_.transparent,0x00000000);
       pdats.emplace_back();
 
       if(opts_.packed)

@@ -83,7 +83,7 @@ namespace l
 
     for(; *s_; s_++)
       {
-        if(std::isspace(*s_))
+        if(std::isspace(static_cast<unsigned char>(*s_)))
           continue;
         s += *s_;
       }
@@ -104,6 +104,10 @@ namespace l
     PLUT plut;
     int32_t plut_offset;
 
+    if((obj_offset_ > data_.size()) || ((data_.size() - obj_offset_) < 16))
+      throw fmt::exception("NFS SHPM object offset {} exceeds file size {}",
+                           obj_offset_,data_.size());
+
     br.reset(data_);
     br.seek(obj_offset_);
 
@@ -113,15 +117,25 @@ namespace l
     h = br.u16be();
     br.skip(8);
 
+    if((w == 0) || (h == 0))
+      throw fmt::exception("invalid NFS SHPM object dimensions: {}x{}",w,h);
+
     if(!(type & UNCODED))
       {
-        size_t cur_off;
+        const int64_t cur_off  = static_cast<int64_t>(br.tell());
+        const int64_t plut_pos = (cur_off + plut_offset);
+        const size_t  plut_len = (plut.max_size() * sizeof(uint16_t));
 
-        cur_off = br.tell();
-        br.seek(cur_off + plut_offset);
+        if((plut_pos < 0) ||
+           (static_cast<size_t>(plut_pos) > data_.size()) ||
+           ((data_.size() - static_cast<size_t>(plut_pos)) < plut_len))
+          throw fmt::exception("NFS SHPM PLUT offset {} out of bounds",plut_pos);
+
+        plut.resize(plut.max_size(),0);
+        br.seek(static_cast<size_t>(plut_pos));
         for(size_t i = 0; i < plut.size(); i++)
           plut[i] = br.u16be();
-        br.seek(cur_off);
+        br.seek(static_cast<size_t>(cur_off));
       }
 
     // FIXME: Not sure what PDV should be / where it would come from.
@@ -156,6 +170,7 @@ namespace l
         convert::uncoded_unpacked_linear_16bpp_to_bitmap(br,bitmap_);
         break;
       default:
+        bitmap_.reset();
         fmt::print(" * WARNING - unknown NFS SHPM type: 0x{:02x}; offset: {}\n",
                    type,
                    data_.off() + obj_offset_);
@@ -172,10 +187,16 @@ convert::nfs_shpm_to_bitmap(cspan<uint8_t>  data_,
   uint32_t obj_count;
   uint32_t obj_offset;
 
+  if(data_.size() < 16)
+    throw fmt::exception("NFS SHPM file is truncated: {} bytes",data_.size());
+
   br.reset(data_);
 
   br.seek(8);
   br.readbe(obj_count);
+  if(obj_count > ((data_.size() - 16) / 8))
+    throw fmt::exception("NFS SHPM object count {} exceeds file size {}",
+                         obj_count,data_.size());
   br.seek(16);
   for(uint32_t i = 0; i < obj_count; i++)
     {
