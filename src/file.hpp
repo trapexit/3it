@@ -29,6 +29,9 @@ class File
 {
 public:
   File();
+  ~File();
+  File(const File &) = delete;
+  File& operator=(const File &) = delete;
 
 public:
   void open(const std::filesystem::path &filepath, const char *mode);

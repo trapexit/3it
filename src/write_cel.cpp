@@ -126,7 +126,9 @@ WriteFile::cel(const std::filesystem::path &filepath_,
   if(f.error())
     throw std::system_error(errno,std::system_category(),"failed to write "+filepath_.string());
 
-  f.close();
+  rv = f.close();
+  if(rv < 0)
+    throw std::system_error(-rv,std::system_category(),"failed to close "+filepath_.string());
 }
 
 void
@@ -152,5 +154,7 @@ WriteFile::cels(const std::filesystem::path &filepath_,
   if(f.error())
     throw std::system_error(errno,std::system_category(),"failed to write "+filepath_.string());
 
-  f.close();
+  rv = f.close();
+  if(rv < 0)
+    throw std::system_error(-rv,std::system_category(),"failed to close "+filepath_.string());
 }

@@ -103,8 +103,12 @@ namespace l
         convert::bitmap_to_uncoded_unpacked_lrform_16bpp(bitmap,pdat);
 
         f.w(pdat);
-
-        f.close();
+        if(f.error() || (f.close() < 0))
+          {
+            fmt::print(" - ERROR - {}: failed writing file\n",output_filepath);
+            success = false;
+            continue;
+          }
 
         fmt::print(" - {}\n",output_filepath);
       }

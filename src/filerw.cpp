@@ -5,7 +5,8 @@
 
 
 FileRW::FileRW()
-  : _file(NULL)
+  : _file(NULL),
+    _io_err(false)
 {
 
 }
@@ -19,6 +20,10 @@ int
 FileRW::open(char const *filepath_,
              char const *mode_)
 {
+  if(_file != NULL)
+    close();
+
+  _io_err = false;
   _file = fopen(filepath_,mode_);
 
   return ((_file == NULL) ? -errno : 0);
@@ -29,6 +34,13 @@ FileRW::open(std::string const &filepath_,
              std::string const &mode_)
 {
   return open(filepath_.c_str(),mode_.c_str());
+}
+
+int
+FileRW::open(std::filesystem::path const &filepath_,
+             std::string const           &mode_)
+{
+  return open(filepath_.string(),mode_);
 }
 
 int
@@ -52,10 +64,14 @@ FileRW::close()
     return 0;
 
   rv = fclose(_file);
-
   _file = NULL;
+  if(rv != 0)
+    {
+      _io_err = true;
+      return -errno;
+    }
 
-  return rv;
+  return 0;
 }
 
 bool
@@ -70,40 +86,63 @@ bool
 FileRW::error() const
 {
   if(_file)
-    return ferror(_file);
+    return (_io_err || (ferror(_file) != 0));
   return true;
 }
 
 uint64_t
 FileRW::tell() const
 {
-  return ftell(_file);
+  if(_file == NULL)
+    return 0;
+#if defined(_WIN32)
+  const __int64 pos = _ftelli64(_file);
+#else
+  const off_t pos = ftello(_file);
+#endif
+  return ((pos < 0) ? 0 : static_cast<uint64_t>(pos));
 }
 
 void
 FileRW::seek(const uint64_t idx_)
 {
-  fseek(_file,idx_,SEEK_SET);
+  if(_file == NULL)
+    {
+      _io_err = true;
+      return;
+    }
+#if defined(_WIN32)
+  if(_fseeki64(_file,static_cast<__int64>(idx_),SEEK_SET) != 0)
+    _io_err = true;
+#else
+  if(fseeko(_file,static_cast<off_t>(idx_),SEEK_SET) != 0)
+    _io_err = true;
+#endif
 }
 
 uint64_t
-FileRW::_r(void         *p_,
+FileRW::_r(void           *p_,
            const uint64_t  count_)
 {
-  uint64_t rv;
+  if(_file == NULL)
+    return 0;
 
-  rv = fread((void*)p_,1,count_,_file);
-
-  return rv;
+  return fread(p_,1,count_,_file);
 }
 
 uint64_t
-FileRW::_w(const void   *p_,
+FileRW::_w(const void     *p_,
            const uint64_t  count_)
 {
-  uint64_t rv;
+  if(_file == NULL)
+    {
+      _io_err = true;
+      return 0;
+    }
 
-  rv = fwrite((const void*)p_,1,count_,_file);
+  const uint64_t rv = fwrite(p_,1,count_,_file);
+  if(rv != count_)
+    _io_err = true;
 
   return rv;
 }

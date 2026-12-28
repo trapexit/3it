@@ -36,11 +36,12 @@ WriteFile::banner(const fs::path &filepath_,
                   const int       height_,
                   ByteVec        &pdat_)
 {
+  int rv;
   FileRW f;
 
-  f.open_write_trunc(filepath_);
-  if(f.error())
-    throw std::system_error(errno,std::system_category(),"failed to open "+filepath_.string());
+  rv = f.open_write_trunc(filepath_);
+  if((rv < 0) || f.error())
+    throw std::system_error(-rv,std::system_category(),"failed to open "+filepath_.string());
 
   f.u8(0x01);                   // vi_Version
   f.w("APPSCRN");               // vi_Pattern
@@ -57,5 +58,7 @@ WriteFile::banner(const fs::path &filepath_,
   if(f.error())
     throw std::system_error(errno,std::system_category(),"failed to write "+filepath_.string());
 
-  f.close();
+  rv = f.close();
+  if(rv < 0)
+    throw std::system_error(-rv,std::system_category(),"failed to close "+filepath_.string());
 }
