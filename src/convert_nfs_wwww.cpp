@@ -22,6 +22,8 @@
 
 #include "fmt.hpp"
 
+#include <vector>
+
 
 // https://3dodev.com/documentation/file_formats/games/nfs
 
@@ -33,21 +35,42 @@ convert::nfs_wwww_to_bitmap(cspan<uint8_t>  data_,
   ByteReader br;
   uint32_t chunk_count;
 
+  if(data_.size() < 8)
+    throw fmt::exception("NFS wwww file is truncated: {} bytes",data_.size());
+
   br.reset(data_);
 
   br.skip(4); // "wwww"
   chunk_count = br.u32be();
+  if(chunk_count > ((data_.size() - 8) / sizeof(uint32_t)))
+    throw fmt::exception("NFS wwww entry count {} exceeds file size {}",
+                         chunk_count,data_.size());
 
-  for(uint32_t i = 1; i <= chunk_count; i++)
+  std::vector<uint32_t> offsets(chunk_count);
+  for(uint32_t i = 0; i < chunk_count; i++)
+    offsets[i] = br.u32be();
+
+  for(uint32_t i = 0; i < chunk_count; i++)
     {
-      uint32_t start_offset;
-      uint32_t end_offset;
-
-      start_offset = br.u32be();
+      const size_t start_offset = offsets[i];
       if(start_offset == 0)
         continue;
-      end_offset = ((i != chunk_count) ? br.u32be() : data_.size());
-      br.rewind(4);
+
+      uint32_t next_idx = (i + 1);
+      while((next_idx < chunk_count) && (offsets[next_idx] == 0))
+        next_idx++;
+
+      const size_t end_offset =
+        ((next_idx < chunk_count) ? static_cast<size_t>(offsets[next_idx]) : data_.size());
+
+      if((start_offset > data_.size()) ||
+         (end_offset > data_.size()) ||
+         (end_offset < start_offset))
+        {
+          fmt::print(" * WARNING - invalid NFS wwww entry range [{},{}): size={}\n",
+                     start_offset,end_offset,data_.size());
+          continue;
+        }
 
       cspan<uint8_t> data = data_(start_offset,end_offset);
       try

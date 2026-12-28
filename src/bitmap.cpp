@@ -56,18 +56,11 @@ static
 std::string
 calculate_name(const std::string &filename_)
 {
-  std::string name;
+  const size_t pos = filename_.rfind('_');
+  if((pos != std::string::npos) && ((pos + 1) < filename_.size()))
+    return filename_.substr(pos + 1,4);
 
-  name = filename_;
-  while(name.size() > 5)
-    {
-      if(*(name.rbegin() + 4) == '_')
-        return name.substr(name.size() - 4);
-      name.pop_back();
-    }
-
-  name.pop_back();
-  return name;
+  return filename_.substr(0,4);
 }
 
 std::string
