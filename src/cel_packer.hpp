@@ -32,6 +32,7 @@ namespace CelPacker
        const RGBA8888Converter &pc_,
        ByteVec                 &pdat_,
        bool                     allow_zero_transparency_ = true,
+       bool                     prefer_speed_            = false,
        bool                     optimize_slack_          = true);
 
   bool
@@ -39,4 +40,10 @@ namespace CelPacker
                          const RGBA8888Converter &pc_,
                          ByteVec                 &pdat_,
                          bool                     optimize_slack_ = true);
+
+  uint64_t
+  estimate_madam_cost(const ByteVec &pdat_,
+                      uint32_t       bpp_,
+                      uint32_t       h_,
+                      bool           zero_transparency_);
 }

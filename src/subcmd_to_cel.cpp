@@ -37,8 +37,9 @@
 #include "fmt.hpp"
 
 #include <algorithm>
-#include <filesystem>
 #include <cstdint>
+#include <filesystem>
+#include <limits>
 
 
 namespace fs = std::filesystem;
@@ -263,6 +264,45 @@ namespace l
   }
 
   static
+  uint64_t
+  count_transparent_pixels(const Bitmap &bitmap_)
+  {
+    uint64_t c = 0;
+    for(size_t y = 0; y < bitmap_.h; ++y)
+      for(size_t x = 0; x < bitmap_.w; ++x)
+        if(bitmap_.xy(x,y)->a == 0)
+          ++c;
+    return c;
+  }
+
+  static
+  uint64_t
+  candidate_speed_cost(const CelType  &celtype_,
+                       const ByteVec  &pdat_,
+                       const PLUT     &plut_,
+                       const uint32_t  h_,
+                       const uint64_t  transparent_px_,
+                       const bool      zero_transparency_,
+                       const bool      write_plut_)
+  {
+    uint64_t cost = 0;
+
+    if(celtype_.packed)
+      cost = CelPacker::estimate_madam_cost(pdat_,celtype_.bpp,h_,zero_transparency_);
+    else
+      cost = ((static_cast<uint64_t>(pdat_.size()) / 4ULL) * 125ULL +
+              (zero_transparency_ ? (transparent_px_ * 22ULL) : 0ULL));
+
+    if(write_plut_ && celtype_.coded && !plut_.empty())
+      {
+        const uint64_t plut_words = ((plut_.min_size(celtype_.bpp) + 1u) / 2u);
+        cost += (plut_words * 125ULL);
+      }
+
+    return cost;
+  }
+
+  static
   bool
   find_smallest_regular(Bitmap  &bitmap_,
                         CelType &celtype_,
@@ -270,20 +310,21 @@ namespace l
                         ByteVec &pdat_,
                         const bool allow_zero_transparency_,
                         const bool write_plut_,
-                        const bool allow_lossy_)
+                        const bool allow_lossy_,
+                        const bool prefer_speed_)
   {
-    CelType tmp_celtype;
-    PLUT    tmp_plut;
-    ByteVec tmp_pdat;
-    Bitmap  tmp_bitmap;
-    PLUT    best_plut;
-    ByteVec best_pdat;
-    CelType best_celtype;
-    Bitmap  best_bitmap;
-    size_t  best_size = 0;
-    bool    tmp_zero_transparency;
-    bool    best_zero_transparency = false;
+    CelType  tmp_celtype;
+    PLUT     tmp_plut;
+    ByteVec  tmp_pdat;
+    PLUT     best_plut;
+    ByteVec  best_pdat;
+    CelType  best_celtype;
+    Bitmap   best_bitmap;
+    uint64_t best_metric = std::numeric_limits<uint64_t>::max();
+    bool     tmp_zero_transparency;
+    bool     best_zero_transparency = false;
     const bool has_transparent = bitmap_.has_transparent();
+    const uint64_t transparent_px = (has_transparent ? l::count_transparent_pixels(bitmap_) : 0ULL);
     const bool rgb332_lossless = convert::is_lossless_rgb332_rep8(bitmap_);
     std::array<bool,2>    packeds   = {false, true};
     std::array<bool,2>    codeds    = {false, true};
@@ -292,7 +333,7 @@ namespace l
     best_celtype = tmp_celtype = celtype_;
     best_plut    = tmp_plut    = plut_;
     best_pdat    = tmp_pdat    = pdat_;
-    best_bitmap  = tmp_bitmap  = bitmap_;
+    best_bitmap  = bitmap_;
 
     for(const auto bpp : bpps)
       {
@@ -314,6 +355,7 @@ namespace l
                                                                    tmp_pdat,
                                                                    tmp_plut,
                                                                    allow_zero_transparency_,
+                                                                   prefer_speed_,
                                                                    false);
                   }
                 catch(...)
@@ -324,17 +366,19 @@ namespace l
                 if(!packed && has_transparent && !tmp_zero_transparency)
                   continue;
 
-                const size_t tmp_size =
-                  l::candidate_total_size(tmp_celtype,tmp_pdat,tmp_plut,write_plut_);
+                const uint64_t tmp_metric =
+                  (prefer_speed_ ?
+                   l::candidate_speed_cost(tmp_celtype,tmp_pdat,tmp_plut,bitmap_.h,transparent_px,tmp_zero_transparency,write_plut_) :
+                   static_cast<uint64_t>(l::candidate_total_size(tmp_celtype,tmp_pdat,tmp_plut,write_plut_)));
 
-                if(!best_pdat.empty() && (tmp_size >= best_size))
+                if(!best_pdat.empty() && (tmp_metric >= best_metric))
                   continue;
 
                 best_celtype = tmp_celtype;
                 best_pdat    = tmp_pdat;
                 best_plut    = tmp_plut;
                 best_bitmap  = bitmap_;
-                best_size    = tmp_size;
+                best_metric  = tmp_metric;
                 best_zero_transparency = tmp_zero_transparency;
               }
           }
@@ -346,6 +390,7 @@ namespace l
                                                       best_pdat,
                                                       best_plut,
                                                       allow_zero_transparency_,
+                                                      prefer_speed_,
                                                       true);
 
     celtype_ = best_celtype;
@@ -363,20 +408,21 @@ namespace l
                          ByteVec &pdat_,
                          const bool allow_zero_transparency_,
                          const bool write_plut_,
-                         const bool allow_lossy_)
+                         const bool allow_lossy_,
+                         const bool prefer_speed_)
   {
-    CelType tmp_celtype;
-    PLUT    tmp_plut;
-    ByteVec tmp_pdat;
-    Bitmap  tmp_bitmap;
-    PLUT    best_plut;
-    ByteVec best_pdat;
-    CelType best_celtype;
-    Bitmap  best_bitmap;
-    size_t  best_size = 0;
-    bool    tmp_zero_transparency;
-    bool    best_zero_transparency = false;
+    CelType  tmp_celtype;
+    PLUT     tmp_plut;
+    ByteVec  tmp_pdat;
+    PLUT     best_plut;
+    ByteVec  best_pdat;
+    CelType  best_celtype;
+    Bitmap   best_bitmap;
+    uint64_t best_metric = std::numeric_limits<uint64_t>::max();
+    bool     tmp_zero_transparency;
+    bool     best_zero_transparency = false;
     const bool has_transparent = bitmap_.has_transparent();
+    const uint64_t transparent_px = (has_transparent ? l::count_transparent_pixels(bitmap_) : 0ULL);
     const bool rgb332_lossless = convert::is_lossless_rgb332_rep8(bitmap_);
     std::array<int,4>     rotations = {0,90,180,270};
     std::array<bool,2>    packeds   = {false, true};
@@ -386,7 +432,7 @@ namespace l
     best_celtype = tmp_celtype = celtype_;
     best_plut    = tmp_plut    = plut_;
     best_pdat    = tmp_pdat    = pdat_;
-    best_bitmap  = tmp_bitmap  = bitmap_;
+    best_bitmap  = bitmap_;
     for(auto rotation : rotations)
       {
         bitmap_.rotate_to(rotation);
@@ -411,6 +457,7 @@ namespace l
                                                                        tmp_pdat,
                                                                        tmp_plut,
                                                                        allow_zero_transparency_,
+                                                                       prefer_speed_,
                                                                        false);
                       }
                     catch(...)
@@ -421,17 +468,19 @@ namespace l
                     if(!packed && has_transparent && !tmp_zero_transparency)
                       continue;
 
-                    const size_t tmp_size =
-                      l::candidate_total_size(tmp_celtype,tmp_pdat,tmp_plut,write_plut_);
+                    const uint64_t tmp_metric =
+                      (prefer_speed_ ?
+                       l::candidate_speed_cost(tmp_celtype,tmp_pdat,tmp_plut,bitmap_.h,transparent_px,tmp_zero_transparency,write_plut_) :
+                       static_cast<uint64_t>(l::candidate_total_size(tmp_celtype,tmp_pdat,tmp_plut,write_plut_)));
 
-                    if(!best_pdat.empty() && (tmp_size >= best_size))
+                    if(!best_pdat.empty() && (tmp_metric >= best_metric))
                       continue;
 
                     best_celtype = tmp_celtype;
                     best_pdat    = tmp_pdat;
                     best_plut    = tmp_plut;
                     best_bitmap  = bitmap_;
-                    best_size    = tmp_size;
+                    best_metric  = tmp_metric;
                     best_zero_transparency = tmp_zero_transparency;
                   }
               }
@@ -444,6 +493,7 @@ namespace l
                                                       best_pdat,
                                                       best_plut,
                                                       allow_zero_transparency_,
+                                                      prefer_speed_,
                                                       true);
 
     celtype_ = best_celtype;
@@ -465,6 +515,7 @@ namespace l
     CelControlChunk ccc;
     fs::path filepath;
     bool zero_transparency;
+    const bool prefer_speed = (opts_.optimize == "speed");
     const bool allow_zero_transparency =
       ((opts_.ccb_flags.bgnd != Options::Flag::SET) &&
        (opts_.pre0_flags.bgnd != Options::Flag::SET));
@@ -479,7 +530,8 @@ namespace l
                                                  celtype,
                                                  pdat,
                                                  plut,
-                                                 allow_zero_transparency);
+                                                 allow_zero_transparency,
+                                                 prefer_speed);
     else if(opts_.find_smallest == "regular")
       zero_transparency = l::find_smallest_regular(bitmap_,
                                                    celtype,
@@ -487,7 +539,8 @@ namespace l
                                                    pdat,
                                                    allow_zero_transparency,
                                                    opts_.write_plut,
-                                                   opts_.allow_lossy);
+                                                   opts_.allow_lossy,
+                                                   prefer_speed);
     else if(opts_.find_smallest == "rotation")
       zero_transparency = l::find_smallest_rotation(bitmap_,
                                                     celtype,
@@ -495,7 +548,8 @@ namespace l
                                                     pdat,
                                                     allow_zero_transparency,
                                                     opts_.write_plut,
-                                                    opts_.allow_lossy);
+                                                    opts_.allow_lossy,
+                                                    prefer_speed);
     else
       throw std::runtime_error("Unknown request");
 

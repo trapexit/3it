@@ -105,6 +105,7 @@ public:
     bool        allow_lossy       = false;
     int         rotation          = 0;
     std::string find_smallest;
+    std::string optimize          = "size";
     std::uint32_t    transparent;
     std::uint8_t     bpp;
   };

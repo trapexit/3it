@@ -293,6 +293,12 @@ generate_to_cel_argparser(CLI::App       &app_,
     ->default_val(false)
     ->default_str("false")
     ->take_last();
+  subcmd->add_option("--optimize",options_.optimize)
+    ->description("Optimization target: size or speed")
+    ->default_val("size")
+    ->default_str("size")
+    ->check(CLI::IsMember({"size","speed"}))
+    ->take_last();
   generate_ccb_flag_argparser(subcmd,options_.ccb_flags);
   generate_pre0_flag_argparser(subcmd,options_.pre0_flags);
   subcmd->footer("Output Path Template Values:\n"
